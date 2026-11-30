@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode, type TouchEvent } from "react";
-import { Archive, Clock3, Ellipsis } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
+import { Archive, Clock3, Ellipsis, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import * as z from "zod/mini";
 import { api } from "./api";
@@ -42,6 +42,16 @@ export function ListActions({
 }) {
   const [open, setOpen] = useState(false),
     [working, setWorking] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !row.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside, true);
+    return () => document.removeEventListener("pointerdown", closeOutside, true);
+  }, [open]);
   const start = useRef<{ x: number; y: number } | null>(null),
     ignoreTap = useRef(0),
     busy = useRef(false);
@@ -91,6 +101,14 @@ export function ListActions({
   return (
     <div
       className="list-action-row"
+      ref={row}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
       onTouchStart={begin}
       onTouchCancel={() => {
         start.current = null;
@@ -105,7 +123,10 @@ export function ListActions({
     >
       {children}
       <button
+        type="button"
+        ref={trigger}
         className="row-more"
+        title="Conversation actions"
         aria-label="Conversation actions"
         aria-expanded={open}
         disabled={working}
@@ -114,23 +135,49 @@ export function ListActions({
         <Ellipsis size={18} />
       </button>
       {open && (
-        <div
-          className="row-actions"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
+        <FileTools
+          archive={() => void act(true)}
+          snooze={() => void act(false)}
+          close={() => {
+            setOpen(false);
+            trigger.current?.focus();
           }}
-        >
-          <button aria-label="Close conversation actions" onClick={() => setOpen(false)}>
-            ×
-          </button>
-          <button onClick={() => void act(true)}>
-            <Archive size={15} /> Archive conversation
-          </button>
-          <button onClick={() => void act(false)}>
-            <Clock3 size={15} /> Snooze until tomorrow at 9 AM
-          </button>
-        </div>
+        />
       )}
+    </div>
+  );
+}
+
+function FileTools({
+  archive,
+  snooze,
+  close,
+}: {
+  archive: () => void;
+  snooze: () => void;
+  close: () => void;
+}) {
+  return (
+    <div className="row-actions" role="group" aria-label="File conversation">
+      <button type="button" onClick={archive} aria-label="Archive conversation">
+        <Archive size={15} /> Archive
+      </button>
+      <button
+        type="button"
+        title="Snooze until tomorrow at 9 AM"
+        aria-label="Snooze until tomorrow at 9 AM"
+        onClick={snooze}
+      >
+        <Clock3 size={15} /> Snooze
+      </button>
+      <button
+        type="button"
+        aria-label="Close conversation actions"
+        className="quiet"
+        onClick={close}
+      >
+        <X size={16} />
+      </button>
     </div>
   );
 }

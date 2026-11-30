@@ -3,6 +3,8 @@ import ICAL from "ical.js";
 import { useQuery } from "@tanstack/react-query";
 import * as z from "zod/mini";
 import { api } from "./api";
+import { isolatedFileLink } from "./file-links";
+import { useState } from "react";
 type Component = InstanceType<typeof ICAL.Component>;
 function label(event: Component, name: string) {
   const value = event.getFirstPropertyValue(name);
@@ -65,6 +67,16 @@ export default function Calendar({
   id: string;
   edit: boolean;
 }) {
+  const [exportError, setExportError] = useState("");
+  async function exportEvent() {
+    setExportError("");
+    try {
+      const original = path.replace("/calendar/", "/attachments/");
+      location.assign(await isolatedFileLink(original));
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : "Calendar file unavailable");
+    }
+  }
   const q = useQuery({
     queryKey: ["calendar", path],
     queryFn: async () =>
@@ -75,6 +87,12 @@ export default function Calendar({
   return (
     <section aria-label="Calendar events">
       {q.data.method === "CANCEL" && <p>Event cancellation</p>}
+      {q.data.method !== "CANCEL" && (
+        <button type="button" className="quiet" onClick={() => void exportEvent()}>
+          Add to calendar (.ics)
+        </button>
+      )}
+      {exportError && <p role="alert">{exportError}</p>}
       {q.data.events.map((e) => (
         <article key={e.id}>
           <h3>{e.title}</h3>

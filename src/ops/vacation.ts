@@ -3,14 +3,15 @@ import { ulid } from "ulid";
 import { type Bindings } from "../env";
 import { address } from "../address";
 import type { Facts } from "../rule-matcher";
-import { type Rule, latest } from "./rule-definitions";
+import { type Definition, type Rule, latest } from "./rule-definitions";
 import { blocked } from "./forward-claim";
 import { provider } from "./outbox";
-export type Vacation = { kind: "auto_reply"; text: string; days: number };
+type Vacation = Extract<Definition["actions"][number], { kind: "auto_reply" }>;
 const stillOwner = `EXISTS(SELECT 1 FROM users u WHERE u.id=v.owner AND u.disabled_at IS NULL AND
  (u.role IN('admin','owner') OR EXISTS(SELECT 1 FROM mailbox_members mm WHERE mm.user_id=u.id AND mm.mailbox_id=v.scope_id AND mm.role='owner')))`;
 export const validVacation = `SELECT 1 FROM vacation_replies r JOIN rule_versions v ON v.rule_id=r.rule_id AND v.revision=r.revision
- WHERE r.id=outbox.id AND ${latest} AND ${stillOwner}`;
+ WHERE r.id=outbox.id AND ${latest} AND ${stillOwner}
+ AND (json_extract(outbox.letter,'$.vacationEnds') IS NULL OR julianday(json_extract(outbox.letter,'$.vacationEnds'))>julianday('now'))`;
 function recipient(f: Facts) {
   if (blocked(f) || f["header:list-unsubscribe"]?.length || f["header:list-post"]?.length)
     return null;
@@ -37,6 +38,9 @@ export async function vacationReply(
   message: string,
   facts: Facts,
 ) {
+  const now = Date.now();
+  if ((a.starts_at && now < Date.parse(a.starts_at)) || (a.ends_at && now >= Date.parse(a.ends_at)))
+    return [];
   const to = recipient(facts);
   if (!to || v.scope !== "mailbox") return [];
   const mailbox = await env.DB.prepare("SELECT address FROM mailboxes WHERE id=?")
@@ -50,8 +54,7 @@ export async function vacationReply(
     return [];
   }
   if (mode === "cloudflare" && !defaultSender(env, mailbox)) return [];
-  const now = Date.now(),
-    id = ulid(),
+  const id = ulid(),
     base = to.local.split("+")[0].toLowerCase() + "@" + to.host;
   // Reserve once per sender across all vacation rules and alias receipts, in the same transaction as the work item.
   const reservation =
@@ -80,6 +83,7 @@ export async function vacationReply(
     subject: "Auto: Away from my mailbox",
     body: a.text,
     vacation: true,
+    vacationEnds: a.ends_at,
   });
   const submit =
     env.DB.prepare(`INSERT INTO outbox(id,mailbox_id,actor,provider,from_addr,reply_addr,letter,parent,units,state,due_ms,created_at)

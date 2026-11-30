@@ -15,7 +15,7 @@ const result = z.object({
     }),
   ),
 });
-export function ReceivingAddresses({ space }: { space: Workspace }) {
+export function ReceivingAddresses({ space }: { space: Pick<Workspace, "mailboxes"> }) {
   const boxes = space.mailboxes.filter((b) => b.can_forward),
     [box, setBox] = useState(boxes[0]?.id || ""),
     [open, setOpen] = useState(false);
@@ -34,16 +34,22 @@ export function ReceivingAddresses({ space }: { space: Workspace }) {
   return (
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Disposable addresses</summary>
-      <label>
-        Receiving mailbox
-        <select aria-label="Receiving mailbox" value={box} onChange={(e) => setBox(e.target.value)}>
-          {boxes.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.address}
-            </option>
-          ))}
-        </select>
-      </label>
+      {boxes.length > 1 && (
+        <label>
+          Receiving mailbox
+          <select
+            aria-label="Receiving mailbox"
+            value={box}
+            onChange={(e) => setBox(e.target.value)}
+          >
+            {boxes.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.address}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {q.data && (
         <label>
           <input

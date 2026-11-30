@@ -1,3 +1,5 @@
+import { EmailMessage } from "cloudflare:email";
+import { pgpNotice } from "../pgp-format";
 import { writable } from "./access";
 import { validReply } from "./reply-through";
 import { overGrantCap } from "../agents/policies";
@@ -96,8 +98,11 @@ async function prepare(env: Bindings, item: Item, m: Outgoing) {
       ]
     : await storedFiles(env, item.mailbox_id, item.id, m.files || [], true);
   const copy = renderMime(layout.pieces, attachments);
-  const store = async (key: string, value: string | Blob) => {
-    await env.MAIL.put(key, value, { onlyIf: { etagDoesNotMatch: "*" } });
+  const store = async (key: string, value: string | Blob, privateBody = false) => {
+    await env.MAIL.put(key, value, {
+      onlyIf: { etagDoesNotMatch: "*" },
+      ...(privateBody ? { customMetadata: { protection: "pgp" } } : {}),
+    });
   };
   await Promise.all([
     store(prefix + ".eml", copy),
@@ -108,12 +113,12 @@ async function prepare(env: Bindings, item: Item, m: Outgoing) {
         to: m.to,
         cc: m.cc,
         bcc: m.bcc,
-        format: "builder rendering",
+        format: m.pgp ? "OpenPGP MIME" : "builder rendering",
       }),
     ),
-    store(prefix + ".txt", m.body),
+    store(prefix + ".txt", m.pgp ? pgpNotice : m.body, m.pgp),
   ]);
-  return { headers, prefix, attachments, size: layout.size };
+  return { headers, prefix, attachments, size: layout.size, copy };
 }
 async function accepted(
   env: Bindings,
@@ -140,14 +145,14 @@ async function accepted(
       Number(!wireId),
       item.from_addr,
       m.subject,
-      m.body.slice(0, 180),
+      (m.pgp ? pgpNotice : m.body).slice(0, 180),
       prefix + ".txt",
       item.created_at,
       m.files?.length || 0,
     ),
     env.DB.prepare(
       "INSERT INTO search_fts(rowid,subject,body_text) SELECT rowid,subject,? FROM messages WHERE id=?",
-    ).bind(indexText(m.body), item.id),
+    ).bind(m.pgp ? "" : indexText(m.body), item.id),
     env.DB.prepare(
       "INSERT INTO thread_members VALUES (?,?,COALESCE((SELECT thread_id FROM thread_members WHERE mailbox_id=? AND message_id=?),?),?,?,0)",
     ).bind(
@@ -213,20 +218,24 @@ export async function dispatch(env: Bindings, id: string) {
     const providerId =
       !binding || item.provider === "capture"
         ? "capture-" + item.id
-        : (
-            await binding.send({
-              from: item.from_addr,
-              replyTo: m.replyAlias || m.forwardedFrom || item.reply_addr,
-              to: m.to,
-              cc: m.cc,
-              bcc: m.bcc,
-              subject: m.subject,
-              text: m.body,
-              ...(m.html ? { html: m.html } : {}),
-              headers,
-              ...(attachments.length ? { attachments } : {}),
-            })
-          ).messageId;
+        : m.pgp
+          ? (await binding.send(new EmailMessage(item.from_addr, m.to[0], prepared.copy.stream())))
+              .messageId
+          : (
+              await binding.send({
+                from: item.from_addr,
+                replyTo: m.replyAlias || m.forwardedFrom || item.reply_addr,
+                to: m.to,
+                cc: m.cc,
+                bcc: m.bcc,
+                subject: m.subject,
+                text: m.body,
+                ...(m.html ? { html: m.html } : {}),
+                headers,
+                ...(attachments.length ? { attachments } : {}),
+              })
+            ).messageId;
+    if (!providerId) throw Error("Missing provider acknowledgement");
     acknowledged = true;
     await accepted(env, item, m, prepared, providerId);
     await changed(env, item.mailbox_id);

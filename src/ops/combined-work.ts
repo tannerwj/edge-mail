@@ -1,4 +1,4 @@
-import { canReopen } from "./outbox";
+import { canReopen, queuedRecipient, scheduleRevisionField } from "./outbox";
 import { Problem, type Bindings } from "../env";
 import { writableMailboxes, type User } from "./access";
 
@@ -11,7 +11,12 @@ export async function combinedWork(
   const order = drafts ? "updated_at" : "due_ms";
   const fields = drafts
     ? "updated_at AS stamp,json_extract(content,'$.subject') AS subject,json_extract(content,'$.to') AS recipient"
-    : "due_ms AS stamp,json_extract(letter,'$.subject') AS subject," + canReopen + " AS reopen";
+    : "due_ms AS stamp,state,json_extract(letter,'$.subject') AS subject," +
+      queuedRecipient +
+      "," +
+      canReopen +
+      " AS reopen," +
+      scheduleRevisionField;
   const source = drafts ? "drafts" : "outbox";
   const filter = drafts
     ? "discarded_until IS NULL"

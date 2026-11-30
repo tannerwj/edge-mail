@@ -48,7 +48,7 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
     400,
   );
   await page.goto(origin + "/mailboxes/" + box + "/drafts/" + scheduled);
-  await page.getByText("Send later", { exact: true }).click();
+  await page.getByRole("button", { name: "Send later", exact: true }).click();
   const localTime = new Date().getFullYear() + 1 + "-01-15T14:00";
   await page.getByLabel("Send at (local time)").fill(localTime);
   await page.getByRole("button", { name: "Schedule send" }).click();
@@ -60,9 +60,23 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   );
   assert.equal((await json(out + scheduled)).state, "held");
   assert.equal((await json(out + scheduled)).attempts, 0);
+  const due = (await json(out + scheduled)).due_ms;
+  await start("reader@example.test");
+  assert.equal(
+    (
+      await request(out + scheduled, {
+        action: "reschedule",
+        expectedRevision: 0,
+        scheduledFor: due + 60000,
+      })
+    ).status,
+    409,
+  );
+  await start("box-editor@example.test");
+  assert.equal((await json(out + scheduled)).due_ms, due);
   await page.getByRole("link", { name: "Scheduled", exact: true }).click();
   await page.getByRole("heading", { name: "Scheduled", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Cancel scheduled send" }).click();
+  await page.getByRole("button", { name: "Cancel & edit", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Compose" })
     .getByLabel("Subject", { exact: true })
@@ -96,6 +110,16 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
     [sent, sent],
   );
   assert.equal(race[0].due_ms, later.scheduledFor);
+  const next = Date.now() + 18000;
+  const edit = { action: "reschedule", expectedRevision: 0, scheduledFor: next };
+  assert.equal((await json(out + sent, edit)).due_ms, next);
+  assert.equal((await json(out + sent, edit)).due_ms, next);
+  assert.equal((await request(out + sent, { ...edit, scheduledFor: next + 60000 })).status, 409);
+  await sleep(Math.max(0, later.scheduledFor + 500 - Date.now()));
+  const held = await json(out + sent);
+  assert.equal(held.state, "held");
+  assert.equal(held.attempts, 0);
+  assert.equal(held.due_ms, next);
   for (let i = 0; i < 100 && (await json(out + sent)).state === "held"; i++) await sleep(200);
   for (let i = 0; i < 80 && (await json(out + sent)).state === "claimed"; i++) await sleep(200);
   const receipt = await json(out + sent);
@@ -188,13 +212,26 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   ]);
   await page.goto(origin + "/?" + new URLSearchParams({ box, message: sent }));
   await page.getByText("Delivered · 1 recipient").waitFor();
-  await page.getByText("Complained · 1 recipient").waitFor();
+  await page.getByText("Spam complaint · 1 recipient").waitFor();
+  const sentRow = (await json(base + "/messages?group=thread&folder=sent")).messages.find(
+    (row) => row.id === sent,
+  );
+  assert.deepEqual(
+    sentRow.delivery_issues,
+    { complaint: 1, failed: 0 },
+    "Sent rows show complaints without exposing the Bcc bounce",
+  );
+  await event("bounced", 6);
+  await page.goto(origin + "/mailboxes/" + box + "/sent");
+  const listed = page.getByRole("link", { name: /Confirming the order/ });
+  await listed.getByText("Delivery failed", { exact: true }).waitFor();
+  await listed.getByText("Spam complaint", { exact: true }).waitFor();
   sql("UPDATE outbox SET provider='capture' WHERE id='" + sent + "'");
   await start("box-editor@example.test");
   console.log(
     "PASS · recipient delivery badges, duplicate and late events, complaints, foreign sender isolation and private Bcc",
   );
   console.log(
-    "PASS · browser send and undo, concurrent submission, durable alarm, private Sent copy, lost acknowledgement and scope",
+    "PASS · browser send and undo, concurrent submission, durable alarm, schedule change and stale-time guard, private Sent copy, lost acknowledgement and scope",
   );
 }

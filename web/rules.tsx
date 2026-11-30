@@ -1,5 +1,6 @@
-import { RuleRecipient } from "./rule-recipient";
-import { useDestinations, DestinationSettings, type Destination } from "./destinations";
+import { NewsletterRule } from "./newsletter-rule";
+import { RuleForm } from "./rule-form";
+import { useDestinations, DestinationSettings } from "./destinations";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as z from "zod/mini";
@@ -12,222 +13,6 @@ const entry = z.object({
   authorized: z.number(),
   document: z.object({ name: z.string(), enabled: z.boolean() }),
 });
-const preview = z.object({
-  scanned: z.number(),
-  matches: z.array(z.object({ subject: z.string() })),
-});
-function ForwardFields({ destinations }: { destinations: Destination[] }) {
-  const [mode, setMode] = useState("relay");
-  return (
-    <>
-      <label>
-        Forward to
-        <select name="destination">
-          {destinations.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.address}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Delivery mode
-        <select name="mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-          <option value="relay">Relay original (header conditions)</option>
-          <option value="resend">Send from mailbox with original attached</option>
-        </select>
-      </label>
-      {mode === "resend" && (
-        <label>
-          <input type="checkbox" name="replyThrough" /> Allow one reply through the mailbox within
-          seven days
-        </label>
-      )}
-      <label>
-        Also add label (optional)
-        <input name="alsoLabel" maxLength={80} />
-      </label>
-      <p>
-        Relay preserves the original sender. Sending from the mailbox uses its sending quota. Both
-        require authenticated, non-automated mail.
-      </p>
-    </>
-  );
-}
-
-function buildActions(action: string, data: FormData) {
-  if (["agent_notify", "notify", "webhook"].includes(action))
-    return [{ kind: action, target: data.get("target") }];
-  if (action === "snooze") return [{ kind: "snooze", minutes: Number(data.get("minutes")) }];
-  if (action === "auto_reply")
-    return [{ kind: action, text: data.get("template"), days: Number(data.get("interval")) }];
-  if (action === "forward")
-    return [
-      ...(data.get("alsoLabel") ? [{ kind: "label", value: data.get("alsoLabel") }] : []),
-      {
-        kind: "forward",
-        mode: data.get("mode"),
-        destination: data.get("destination"),
-        ...(data.get("replyThrough") ? { reply_through: true } : {}),
-      },
-    ];
-  return [action === "label" ? { kind: action, value: data.get("label") } : { kind: action }];
-}
-function MatchFields() {
-  return (
-    <>
-      <label>
-        Match on
-        <select name="field">
-          <option value="from">Sender address</option>
-          <option value="sender_domain">Sender domain</option>
-          <option value="subject">Subject</option>
-          <option value="body">Message text</option>
-          <option value="delivered_to">Delivered to</option>
-        </select>
-      </label>
-      <label>
-        Comparison
-        <select name="op">
-          <option value="equals">Equals</option>
-          <option value="contains">Contains</option>
-          <option value="starts_with">Starts with</option>
-          <option value="ends_with">Ends with</option>
-          <option value="glob">Wildcard</option>
-          <option value="matches">Regular expression</option>
-        </select>
-      </label>
-      <label>
-        Match value
-        <input name="value" maxLength={256} required />
-      </label>
-    </>
-  );
-}
-function ruleDocument(data: FormData, action: string) {
-  return {
-    name: data.get("name"),
-    order: 100,
-    enabled: true,
-    stop: data.has("stop"),
-    condition: { field: data.get("field"), op: data.get("op"), value: data.get("value") },
-    actions: buildActions(action, data),
-  };
-}
-function RuleForm({
-  canNotify,
-  path,
-  destinations,
-  refresh,
-}: {
-  canNotify: boolean;
-  path: string;
-  destinations: Destination[];
-  refresh: () => void;
-}) {
-  const [feedback, setFeedback] = useState(""),
-    [busy, setBusy] = useState(false),
-    [action, setAction] = useState(location.hash === "#vacation-reply" ? "auto_reply" : "label");
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget,
-      data = new FormData(form);
-    const dry = !(
-      event.nativeEvent instanceof SubmitEvent &&
-      event.nativeEvent.submitter?.getAttribute("value") === "save"
-    );
-    const document = ruleDocument(data, action);
-    setBusy(true);
-    try {
-      const result = await api(path, { document, scope: "mailbox", revision: 0, dry_run: dry });
-      if (dry) {
-        const p = preview.parse(result);
-        setFeedback(
-          `Matched ${p.matches.length} of ${p.scanned} recent messages. ${p.matches.map((m) => m.subject).join(" · ")}`,
-        );
-      } else {
-        setFeedback("Rule saved.");
-        form.reset();
-        setAction("label");
-        refresh();
-      }
-    } catch (e) {
-      setFeedback(e instanceof Error ? e.message : "Rule could not be saved");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <form onSubmit={(e) => void submit(e)}>
-      <label>
-        Rule name
-        <input name="name" maxLength={80} required />
-      </label>
-      <MatchFields />
-      <label>
-        When matched
-        <select value={action} onChange={(e) => setAction(e.target.value)}>
-          <option value="label">Add label</option>
-          <option value="snooze">Snooze message</option>
-          {canNotify && (
-            <>
-              <option value="notify">Notify a mailbox member</option>
-              <option value="webhook">Send a signed webhook</option>
-              <option value="agent_notify">Notify a connected agent</option>
-            </>
-          )}
-          <option value="archive">Archive</option>
-          <option value="auto_reply">Vacation reply</option>
-          <option value="mark_read">Mark read</option>
-          <option value="star">Star</option>
-          <option value="spam">Move to Spam</option>
-          <option value="trash">Move to Trash</option>
-          {!!destinations.length && <option value="forward">Forward</option>}
-        </select>
-      </label>
-      {canNotify && ["notify", "webhook", "agent_notify"].includes(action) && (
-        <RuleRecipient path={path} action={action} />
-      )}
-      {action === "snooze" && (
-        <label>
-          Snooze for (minutes)
-          <input type="number" min="1" max="525600" defaultValue="60" name="minutes" required />
-        </label>
-      )}
-      {action === "auto_reply" && (
-        <>
-          <label>
-            Vacation message
-            <textarea name="template" maxLength={4000} required />
-          </label>
-          <label>
-            Days between replies to the same sender
-            <input type="number" min="1" max="30" name="interval" defaultValue="7" required />
-          </label>
-        </>
-      )}
-      {action === "forward" && <ForwardFields destinations={destinations} />}
-      {action === "label" && (
-        <label>
-          Rule label
-          <input name="label" maxLength={80} required />
-        </label>
-      )}
-      <label>
-        <input type="checkbox" name="stop" /> Stop after this rule
-      </label>
-      <div>
-        <button disabled={busy} value="preview">
-          Preview recent matches
-        </button>{" "}
-        <button disabled={busy} value="save">
-          Save rule
-        </button>
-      </div>
-      <output aria-live="polite">{feedback}</output>
-    </form>
-  );
-}
 
 function RuleVersions({
   path,
@@ -324,7 +109,12 @@ export function Rules({ mailboxes }: { mailboxes: Box[] }) {
   const destinations = useDestinations(box, open && canForward);
   if (!mailboxes.length) return null;
   return (
-    <details id="vacation-reply" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details
+      id="vacation-reply"
+      onToggle={(e) => {
+        if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
+      }}
+    >
       <summary>Mail rules</summary>
       <label>
         Rules for mailbox
@@ -351,6 +141,16 @@ export function Rules({ mailboxes }: { mailboxes: Box[] }) {
       )}
       {destinations.error && <p role="alert">{destinations.error.message}</p>}
       {q.error && <p role="alert">{q.error.message}</p>}
+      {!!mailboxes.find((b) => b.id === box)?.can_edit && q.data && (
+        <NewsletterRule
+          key={"newsletter:" + box}
+          path={path}
+          refresh={refresh}
+          configured={q.data.some(
+            (rule) => rule.scope === "mailbox" && rule.document.name === "Label newsletters",
+          )}
+        />
+      )}
       <ul>
         {q.data?.map((r) => (
           <li key={r.rule_id}>

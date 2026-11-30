@@ -1,9 +1,13 @@
+import { pgpSubject, validArmor } from "../pgp-format";
 import { ulid } from "ulid";
-import { guard, liveWrite } from "../agents/audit";
+import { guard, liveDraftWrite } from "../agents/audit";
 import type { Credential } from "../agents/grants";
 import { fileSchema, type DraftFile } from "./compose-files";
 import * as z from "zod/mini";
 import { Problem, type Bindings, type Principal } from "../env";
+import { defaultSender, captureMode, mailboxIdentities } from "./identities";
+import { safeOutgoingFormat } from "../outgoing-format";
+import { formatText } from "../rich-text";
 import { human, writable } from "./access";
 
 export type Letter = {
@@ -16,6 +20,8 @@ export type Letter = {
   from?: string;
   include_signature?: boolean;
   rich?: boolean;
+  pgp?: boolean;
+  format?: string;
 };
 const blank: Letter = { to: "", cc: "", bcc: "", subject: "", body: "" };
 const header = z.string().check(z.maxLength(4096), z.regex(/^[^\r\n\0]*$/));
@@ -27,13 +33,33 @@ const letterSchema = z.object({
   from: z.optional(header),
   include_signature: z.optional(z.boolean()),
   rich: z.optional(z.boolean()),
+  pgp: z.optional(z.boolean()),
+  format: z.optional(z.string().check(z.maxLength(180000))),
   files: z.optional(z.array(fileSchema).check(z.maxLength(32))),
   body: z.string().check(z.maxLength(130000)),
 });
 export function validateLetter(value: unknown): Letter {
   const parsed = letterSchema.safeParse(value);
   if (!parsed.success) throw new Problem(400, "Invalid draft field");
-  return parsed.data;
+  const letter = parsed.data;
+  if (
+    letter.pgp &&
+    (letter.subject !== pgpSubject ||
+      !validArmor(letter.body) ||
+      letter.format ||
+      letter.rich ||
+      letter.files?.length ||
+      letter.cc ||
+      letter.bcc ||
+      !letter.to ||
+      letter.to.includes(",") ||
+      letter.include_signature !== false)
+  )
+    throw new Problem(400, "Encrypted drafts require one recipient and an OpenPGP message");
+
+  return letter.format
+    ? { ...letter, rich: false, format: safeOutgoingFormat(letter.format) }
+    : letter;
 }
 function draftId(value: unknown) {
   if (typeof value !== "string" || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(value))
@@ -67,6 +93,41 @@ export async function drafts(env: Bindings, p: Principal, box: string, id?: stri
     .bind(...who(p, box))
     .all();
   return { drafts: rows.results };
+}
+
+export async function reviewDraft(env: Bindings, user: Principal, box: string, id: string) {
+  const draft = await drafts(env, user, box, id);
+  if (!("content" in draft)) throw new Problem(404, "Draft unavailable");
+  const { body, rich, files } = draft.content;
+  return {
+    revision: draft.revision,
+    sender: draft.content.from || (await mailboxIdentities(env, human(user), box))[0]?.from || "",
+    content: { ...draft.content, body: rich ? formatText(body, true, files ?? []).text : body },
+  };
+}
+
+export async function threadDrafts(env: Bindings, p: Principal, box: string, thread: string) {
+  const rows = await env.DB.prepare(
+    "SELECT id,content,(SELECT address FROM mailboxes WHERE id=drafts.mailbox_id) address,(SELECT agent FROM draft_requests WHERE id=drafts.id AND actor=drafts.actor) agent" +
+      scoped +
+      " AND parent IN (SELECT message_id FROM thread_members WHERE mailbox_id=? AND thread_id=?) ORDER BY updated_at DESC,id DESC LIMIT 20",
+  )
+    .bind(...who(p, box), box, draftId(thread))
+    .all<Pick<Row, "id" | "content"> & { address: string; agent: string | null }>();
+  return rows.results.map((row) => {
+    const { subject, to, cc, bcc, from, body, rich } = validateLetter(JSON.parse(row.content));
+    const text = rich ? formatText(body.slice(0, 8192), true, []).text : body;
+    return {
+      id: row.id,
+      subject,
+      recipient: to,
+      agent: row.agent,
+      cc,
+      bcc,
+      sender: from || (captureMode(env) ? row.address : defaultSender(env, row.address) || ""),
+      preview: text.trim().slice(0, 280),
+    };
+  });
 }
 export async function initialLetter(
   env: Bindings,
@@ -130,7 +191,7 @@ export async function initialLetter(
 }
 type DraftGrant = { credential: Credential; op: string };
 function grantScope(agent?: DraftGrant) {
-  return agent ? " AND EXISTS(" + liveWrite + ")" : "";
+  return agent ? " AND EXISTS(" + liveDraftWrite + ")" : "";
 }
 async function writeDraft(
   env: Bindings,

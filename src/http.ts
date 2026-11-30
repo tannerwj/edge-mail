@@ -1,4 +1,6 @@
-import { messageWrite } from "./http-message";
+import { changeDraftRequest } from "./ops/draft-requests";
+import { saveSidebarLayout } from "./ops/sidebar-layout";
+import { mailboxContent, messageWrite, readDraftView } from "./http-message";
 import { conversationPage } from "./ops/conversation-page";
 
 import { projectFeedback } from "./project-feedback";
@@ -6,13 +8,11 @@ import { outboxAction } from "./ops/outbox-action";
 import { transportPolicy } from "./transport-policy";
 import { standardMailboxes } from "./ops/standard-mailboxes";
 import { notificationTargets } from "./ops/rule-notifications";
-import { explain } from "./ops/message-explain";
 import { mailboxQuota } from "./ops/mailbox-quota";
 import { readSettings } from "./http-settings";
 import { searchBookmarks } from "./ops/search-bookmarks";
 
 import { personErasure } from "./person-erasure";
-import { aiSettings, mailboxAssistant } from "./ops/mailbox-ai";
 
 import { reportDashboard } from "./ops/reports";
 import { changeLimits } from "./ops/budgets";
@@ -24,9 +24,11 @@ import { setThreadState } from "./ops/thread-state";
 import { invite, addLogin } from "./ops/people";
 import { listHooks, changeHook } from "./ops/webhooks";
 import { erasureReceipts } from "./ops/erasure";
+import { mailboxAddresses, savePurpose } from "./ops/address-book";
 import { mailboxIdentities, saveSignature } from "./ops/identities";
 import { changePush } from "./ops/push";
 import { acknowledge } from "./ops/notices";
+import { pgpSource } from "./ops/pgp-source";
 import { archiveTransfer } from "./ops/portability";
 import { activity, undoAction } from "./agents/activity";
 import { consent } from "./oauth/consent";
@@ -40,7 +42,7 @@ import { uploadFile } from "./ops/compose-files";
 import { importDomains } from "./ops/domain-import";
 
 import { formatted } from "./ops/formatted";
-import { attachments, contentResponse, calendarPreview } from "./ops/attachments";
+import { contentResponse } from "./ops/attachments";
 import { connectLive } from "./live";
 import assets from "./install-assets.json";
 import { readJson } from "./request-json";
@@ -52,7 +54,15 @@ import { providerProbe } from "./ops/provider-probe";
 import { identity } from "./auth";
 import { type Bindings, Problem } from "./env";
 import { bootstrap, lookup, setupOpen, type User } from "./ops/access";
-import { addDomain, addMailbox, addAlias, addUser, grant, grantDomain } from "./ops/mailboxes";
+import {
+  addDomain,
+  addMailbox,
+  addAlias,
+  addUser,
+  grant,
+  grantDomain,
+  renameWorkspace,
+} from "./ops/mailboxes";
 import { outbox } from "./ops/outbox";
 import { workspaceTriage } from "./ops/workspace-triage";
 import { writeMailboxDraft } from "./ops/write-draft";
@@ -82,28 +92,6 @@ function input(req: Request, limit = 8192) {
   sameOrigin(req);
   return readJson(req, limit);
 }
-function mailboxContent(
-  env: Bindings,
-  user: User,
-  box: string,
-  action: string,
-  id: string,
-  url: URL,
-) {
-  if (action === "explain") return explain(env, user, box, id);
-  if (action === "calendar")
-    return calendarPreview(env, user.id, box, id, url.searchParams.get("part"));
-  if (action === "attachments" || action === "preview")
-    return attachments(
-      env,
-      user.id,
-      box,
-      id,
-      url.searchParams.get("part"),
-      action === "preview" ? "preview" : undefined,
-    );
-  return formatted(env, user.id, box, id, url.origin, action === "images" ? "once" : undefined);
-}
 function mailboxRead(
   env: Bindings,
   user: User,
@@ -114,7 +102,7 @@ function mailboxRead(
 ) {
   if (action === "webhooks") return listHooks(env, user, box);
   if (action === "erasures") return erasureReceipts(env, user, box, id);
-  if (action === "identities" && !id) return mailboxIdentities(env, user, box);
+  if (action === "identities" && !id) return mailboxIdentities(env, user, box, true);
   if (action === "activity" && !id) return activity(env, user, box);
   if (action === "screening" && !id) return screenSettings(env, user, box);
   if (
@@ -133,11 +121,14 @@ function mailboxRead(
 function readApi(env: Bindings, user: User, url: URL) {
   const [, , area, box, action, id] = url.pathname.split("/");
   if (area !== "mailboxes" || !box) return readSettings(env, user, url);
+  if (id && ["draft-request", "draft-review", "thread-drafts"].includes(action))
+    return readDraftView(env, user, box, action, id);
   if (action === "conversation" && id)
     return conversationPage(env, user, box, id, url.searchParams.get("before"));
-  if (!id && ["reports", "assistant"].includes(action))
-    return action === "reports" ? reportDashboard(env, user, box) : aiSettings(env, user, box);
+  if (!id && action === "reports") return reportDashboard(env, user, box);
+  if (action === "addresses" && !id) return mailboxAddresses(env, user, box);
   if (action === "disposable") return addressSettings(env, user, box);
+  if (action === "contact-groups" && !id) return library(env, user, box, "", "groups");
   if (["library", "contacts"].includes(action))
     return library(
       env,
@@ -156,13 +147,15 @@ async function api(req: Request, env: Bindings, user: User, url: URL) {
   if (req.method === "GET") return readApi(env, user, url);
   if (req.method === "POST") {
     if (area === "mailboxes" && box && action === "drafts")
-      return writeMailboxDraft(env, user, box, id, await input(req, 600000));
+      return writeMailboxDraft(env, user, box, id, await input(req, 1000000));
     if (url.pathname === "/api/inbox/triage")
       return workspaceTriage(env, user, await input(req, 32768));
+    if (url.pathname === "/api/sidebar-layout")
+      return saveSidebarLayout(env, user, await input(req, 262144));
     const data = await input(
       req,
       area === "mailboxes" && action === "library"
-        ? 48000
+        ? 120000
         : area === "project-feedback"
           ? 16384
           : 8192,
@@ -183,6 +176,7 @@ function mailboxWrite(
   id: string | undefined,
   data: Record<string, unknown>,
 ) {
+  if (action === "draft-request" && id) return changeDraftRequest(env, user, box, id, data);
   if (action === "reminders" && !id)
     return setThreadState(env, { user }, box, String(data.action), data);
   if (action === "quota") return mailboxQuota(env, user, box, data);
@@ -203,13 +197,13 @@ function mailboxCollection(
   action: string,
   data: Record<string, unknown>,
 ) {
-  if (action === "assistant") return mailboxAssistant(env, user, box, data);
   if (action === "triage") return triage(env, user, box, data.ids, data);
   if (action === "disposable")
     return data.action === "plus"
       ? plusPreference(env, user, box, data.on)
       : disposable(env, user, box, data);
   if (action === "library") return saveLibrary(env, user, box, data);
+  if (action === "addresses") return savePurpose(env, user, box, data);
   if (action === "aliases") return addAlias(env, user, box, data.address);
   if (action === "members") return grant(env, user, box, data);
   throw new Problem(404, "Unknown mailbox operation");
@@ -221,6 +215,8 @@ function noticeAction(env: Bindings, user: User, path: string) {
 }
 function peopleAction(env: Bindings, user: User, url: URL, data: Record<string, unknown>) {
   switch (url.pathname) {
+    case "/api/workspace":
+      return renameWorkspace(env, user, data.name);
     case "/api/users":
       return addUser(env, user, data);
     case "/api/users/erasure":
@@ -258,7 +254,7 @@ async function mutate(env: Bindings, user: User, url: URL, data: Record<string, 
   if (url.pathname === "/api/provider-probe") return providerProbe(env, user, data.path);
   if (area === "domains") return mutateDomain(env, user, url, data);
   if (url.pathname === "/api/mailboxes") return addMailbox(env, user, data);
-  if (area === "users") return peopleAction(env, user, url, data);
+  if (area === "users" || area === "workspace") return peopleAction(env, user, url, data);
   throw new Problem(404, "Unknown operation");
 }
 function mutateDomain(env: Bindings, user: User, url: URL, data: Record<string, unknown>) {
@@ -276,6 +272,10 @@ async function health(env: Bindings) {
   return Response.json({ ready }, { status: ready ? 200 : 503 });
 }
 async function userRequest(req: Request, env: Bindings, user: User, url: URL, expires: number) {
+  const pgp = /^\/api\/mailboxes\/([0-9A-HJKMNP-TV-Z]{26})\/pgp\/([0-9A-HJKMNP-TV-Z]{26})$/.exec(
+    url.pathname,
+  );
+  if (req.method === "GET" && pgp) return pgpSource(env, user.id, pgp[1], pgp[2]);
   const archive =
     /^\/api\/mailboxes\/([0-9A-HJKMNP-TV-Z]{26})\/archive(?:\/([0-9A-HJKMNP-TV-Z]{26}))?$/.exec(
       url.pathname,

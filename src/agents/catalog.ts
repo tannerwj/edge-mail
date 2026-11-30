@@ -1,3 +1,4 @@
+import { draftCatalog } from "./draft-catalog";
 import { directoryCatalog } from "./directory-catalog";
 import type { Scope } from "./grants";
 export type Entry = {
@@ -236,30 +237,7 @@ export const catalog: Entry[] = [
     fields: ["mailbox", "document", "dry_run"],
     mailbox: true,
   },
-  {
-    name: "draft_create",
-    scope: "mail.write",
-    description: "Create a private draft",
-    fields: ["mailbox", "to", "cc", "bcc", "subject", "body", "dry_run"],
-    mailbox: true,
-    write: true,
-  },
-  {
-    name: "draft_update",
-    scope: "mail.write",
-    description: "Update a private draft at the selected revision",
-    fields: ["mailbox", "id", "revision", "content", "dry_run"],
-    mailbox: true,
-    write: true,
-  },
-  {
-    name: "draft_send",
-    scope: "mail.write",
-    description: "Submit a private draft once",
-    fields: ["mailbox", "id", "revision", "idempotency_key", "scheduledFor", "dry_run"],
-    mailbox: true,
-    write: true,
-  },
+  ...draftCatalog,
   {
     name: "mail_send",
     scope: "mail.write",

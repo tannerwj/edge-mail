@@ -49,6 +49,11 @@ export async function checkSharedReader(page, origin, box, privateBox) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.getByRole("heading", { name: "Delivery question" }).waitFor();
+  await page
+    .locator(".delivery-context")
+    .filter({ hasText: "orders@mail.test" })
+    .filter({ hasText: "HELP+order@mail.test" })
+    .waitFor();
   await page.locator(".reading-toolbar").getByText("Read-only mailbox").waitFor();
   assert.equal(await page.getByRole("button", { name: "Reply", exact: true }).count(), 0);
   await page.locator(".reading-toolbar").getByRole("link", { name: "Inbox", exact: true }).click();

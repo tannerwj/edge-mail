@@ -1,6 +1,9 @@
-import { TimePresets } from "./time-presets";
+import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import type { Box } from "./api";
+import { TimePresets } from "./time-presets";
+import { WorkspaceDialog } from "./workspace-dialog";
+
 export function SendControls({
   box,
   delay,
@@ -14,40 +17,63 @@ export function SendControls({
   disabled: boolean;
   send: (scheduledFor?: number) => Promise<void> | void;
 }) {
+  const [open, setOpen] = useState(false);
   const [time, setTime] = useState("");
+  const [openedAt, setOpenedAt] = useState(0);
+  if (!box.send_from) return null;
+  const timestamp = new Date(time).getTime();
+  const tooSoon = !!time && timestamp < openedAt + delay * 1000;
   return (
-    <>
-      {" "}
-      {box.send_from && (
-        <div className="compose-actions">
-          <button
-            type="button"
-            disabled={disabled}
-            title="Send (⌘ or Ctrl + Enter)"
-            aria-keyshortcuts="Meta+Enter Control+Enter"
-            onClick={() => void send()}
+    <div className="compose-actions send-split">
+      <button
+        type="button"
+        disabled={disabled}
+        title={box.capture ? "Send to capture" : "Send (⌘ or Ctrl + Enter)"}
+        aria-label={box.capture ? "Send to capture" : "Send"}
+        aria-keyshortcuts="Meta+Enter Control+Enter"
+        onClick={() => void send()}
+      >
+        Send
+      </button>
+      <button
+        type="button"
+        className="send-later"
+        aria-label="Send later"
+        title="Send later"
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpenedAt(Date.now());
+          setOpen(true);
+        }}
+      >
+        <ChevronDown size={16} />
+      </button>
+      {open && (
+        <WorkspaceDialog title="Send later" onClose={() => setOpen(false)} compact>
+          <form
+            className="schedule-picker"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (timestamp < Date.now() + delay * 1000) {
+                setOpenedAt(Date.now());
+                return;
+              }
+              setOpen(false);
+              void send(timestamp);
+            }}
           >
-            {box.capture ? "Send to capture" : "Send"}
-          </button>
-          <details className="send-options">
-            <summary>Send later</summary>
-            <div>
-              <TimePresets choose={setTime} />
-              <label>
-                Send at (local time)
-                <input
-                  type="datetime-local"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={disabled || !time}
-                onClick={() => void send(new Date(time).getTime())}
-              >
-                Schedule send
-              </button>
+            <TimePresets choose={setTime} selected={time} />
+            <label>
+              Send at (local time)
+              <input
+                type="datetime-local"
+                required
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+              />
+            </label>
+            {tooSoon && <small role="alert">Choose a future time.</small>}
+            <div className="schedule-actions">
               <label>
                 Undo window
                 <select value={delay} onChange={(e) => setDelay(Number(e.target.value))}>
@@ -58,10 +84,11 @@ export function SendControls({
                   ))}
                 </select>
               </label>
+              <button disabled={disabled || !time || tooSoon}>Schedule send</button>
             </div>
-          </details>
-        </div>
+          </form>
+        </WorkspaceDialog>
       )}
-    </>
+    </div>
   );
 }

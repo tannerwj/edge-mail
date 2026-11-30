@@ -16,9 +16,14 @@ export function textParts(body: string) {
       : { start, style: "em", text: part.slice(1, -1) };
   });
 }
-export function formatText(body: string, rich: boolean, files: Image[]) {
+export function formatText(
+  body: string,
+  rich: boolean,
+  files: Image[],
+  formatted?: { html: string; suffix: string },
+) {
   const images = files.filter((f) => f.inline);
-  if (!rich && !images.length) return { text: body, html: undefined };
+  if (!rich && !images.length && !formatted) return { text: body, html: undefined };
   const parts = rich ? textParts(body) : [{ style: "text", text: body }];
   const text = parts.map((p) => p.text).join("");
   const content = parts
@@ -30,9 +35,12 @@ export function formatText(body: string, rich: boolean, files: Image[]) {
     .join("")
     .replace(/\r?\n/g, "<br>");
   const html =
-    "<p>" +
-    content +
-    "</p>" +
+    (formatted
+      ? formatted.html +
+        (formatted.suffix
+          ? "<p>" + escape(formatted.suffix.slice(2)).replace(/\r?\n/g, "<br>") + "</p>"
+          : "")
+      : "<p>" + content + "</p>") +
     images
       .map(
         (f) =>
@@ -43,5 +51,5 @@ export function formatText(body: string, rich: boolean, files: Image[]) {
           '"></p>',
       )
       .join("");
-  return { text, html };
+  return { text: text + (formatted?.suffix ?? ""), html };
 }

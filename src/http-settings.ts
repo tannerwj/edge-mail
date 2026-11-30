@@ -1,3 +1,5 @@
+import { attachmentLibrary } from "./ops/attachment-library";
+import { getSidebarLayout } from "./ops/sidebar-layout";
 import { combinedWork } from "./ops/combined-work";
 import { unifiedInbox, searchBookmarks } from "./ops/search-bookmarks";
 import { personErasure } from "./person-erasure";
@@ -35,6 +37,8 @@ function readNamedSetting(env: Bindings, user: User, url: URL) {
       return releaseStatus();
     case "/api/suppressions":
       return suppressionList(env, user, url);
+    case "/api/sidebar-layout":
+      return getSidebarLayout(env, user);
     case "/api/workspace":
       return workspace(env, user);
     case "/api/domains/available":
@@ -53,6 +57,8 @@ function readNamedSetting(env: Bindings, user: User, url: URL) {
         url.pathname.endsWith("/drafts"),
         url.searchParams.get("before"),
       );
+    case "/api/attachments":
+      return attachmentLibrary(env, user, url);
     case "/api/inbox":
       return unifiedInbox(env, user, url);
     case "/api/searches":

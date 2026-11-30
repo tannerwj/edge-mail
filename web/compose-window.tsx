@@ -1,3 +1,4 @@
+import { usePhoneLayout } from "./phone-layout";
 import { useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import { FilePenLine, Maximize2, Minimize2, Minus, Pin, PinOff, X } from "lucide-react";
 import type { Point } from "./compose-session";
@@ -64,6 +65,23 @@ function useMove({ move: remember, position, mode, wide }: WindowActions) {
     },
   };
 }
+function followVisualViewport(node: HTMLDialogElement) {
+  const viewport = window.visualViewport;
+  if (!viewport) return undefined;
+  const fit = () => {
+    node.style.setProperty("--compose-viewport-top", viewport.offsetTop + "px");
+    node.style.setProperty("--compose-viewport-height", viewport.height + "px");
+  };
+  fit();
+  viewport.addEventListener("resize", fit);
+  viewport.addEventListener("scroll", fit);
+  return () => {
+    viewport.removeEventListener("resize", fit);
+    viewport.removeEventListener("scroll", fit);
+    node.style.removeProperty("--compose-viewport-top");
+    node.style.removeProperty("--compose-viewport-height");
+  };
+}
 function useWindowFocus(
   dialog: React.RefObject<HTMLDialogElement | null>,
   minimized: boolean,
@@ -71,11 +89,11 @@ function useWindowFocus(
   wide: boolean,
 ) {
   const lastFocusRef = useRef<HTMLElement | null>(null);
+  const phone = usePhoneLayout();
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || minimized) return undefined;
-    if (pinned) node.show();
-    else node.showModal();
+    node.show();
     const to = node.querySelector<HTMLInputElement>('input[aria-label="To"]');
     const body = node.querySelector<HTMLElement>("textarea, [contenteditable=true]");
     const last = lastFocusRef.current;
@@ -93,15 +111,17 @@ function useWindowFocus(
         move(node, { x: rect.left, y: rect.top });
       }
     };
+    const untrack = phone ? followVisualViewport(node) : undefined;
     const observer = new ResizeObserver(keepVisible);
     observer.observe(node);
     window.addEventListener("resize", keepVisible);
     return () => {
+      untrack?.();
       observer.disconnect();
       window.removeEventListener("resize", keepVisible);
       node.close();
     };
-  }, [dialog, minimized, pinned, wide]);
+  }, [dialog, minimized, pinned, wide, phone]);
   return lastFocusRef;
 }
 type ComposeProps = {
@@ -112,14 +132,18 @@ type ComposeProps = {
   save?: () => Promise<void>;
   send?: () => void;
 };
+function desktopWindowControls(mode: WindowActions["mode"], wide: boolean, phone: boolean) {
+  const pinned = !phone && mode === "pinned" && !wide;
+  return { pinned, movable: !phone && !pinned && !wide };
+}
 export function ComposeWindow({ controls, close, subject, children, save, send }: ComposeProps) {
   const { mode, place, wide, expand } = controls;
   const { dialog, nudge, start, drag, end } = useMove(controls);
 
   const restore = useRef<HTMLButtonElement>(null);
-  const minimized = mode === "minimized",
-    pinned = mode === "pinned" && !wide;
-  const movable = !pinned && !wide;
+  const phone = usePhoneLayout();
+  const minimized = mode === "minimized";
+  const { pinned, movable } = desktopWindowControls(mode, wide, phone);
   const lastFocusRef = useWindowFocus(dialog, minimized, pinned, wide);
   function minimize() {
     void save?.();
@@ -155,8 +179,14 @@ export function ComposeWindow({ controls, close, subject, children, save, send }
             lastFocusRef.current = e.target;
         }}
         onKeyDownCapture={(e) => {
-          if (e.nativeEvent.isComposing || e.repeat) return;
-          if (pinned && e.key === "Escape") {
+          if (
+            e.nativeEvent.isComposing ||
+            e.repeat ||
+            !(e.target instanceof Element) ||
+            e.target.closest("dialog") !== dialog.current
+          )
+            return;
+          if (!e.defaultPrevented && e.key === "Escape" && !e.target.closest(".format-link")) {
             e.preventDefault();
             close();
             return;
@@ -179,7 +209,9 @@ export function ComposeWindow({ controls, close, subject, children, save, send }
             onPointerDown={movable ? start : undefined}
             onPointerMove={drag}
             onLostPointerCapture={end}
-            onDoubleClick={() => expand(!wide)}
+            onDoubleClick={() => {
+              if (!phone) expand(!wide);
+            }}
           >
             <FilePenLine size={16} />
             <h1>{subject || "New message"}</h1>
@@ -190,6 +222,7 @@ export function ComposeWindow({ controls, close, subject, children, save, send }
             </button>
             <button
               type="button"
+              className="desktop-window-control"
               aria-label={mode === "pinned" ? "Unpin compose" : "Pin compose to bottom"}
               title={mode === "pinned" ? "Unpin" : "Pin to bottom"}
               onClick={() => {
@@ -200,6 +233,7 @@ export function ComposeWindow({ controls, close, subject, children, save, send }
             </button>
             <button
               type="button"
+              className="desktop-window-control"
               aria-label={wide ? "Restore compose size" : "Expand compose"}
               title={wide ? "Restore size" : "Expand"}
               onClick={() => expand(!wide)}

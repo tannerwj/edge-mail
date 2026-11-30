@@ -105,49 +105,46 @@ async function validateForward(
   doc: Definition,
 ) {
   await checkNotificationTargets(env, p, box, scope, doc);
-  if (doc.actions.some((a) => a.kind === "auto_reply")) {
-    if (scope !== "mailbox")
-      throw new Problem(400, "Choose the sending mailbox for an automatic reply");
-    await owner(env, p, box);
-  }
   const forwards = doc.actions.filter((a) => a.kind === "forward");
-  if (forwards.length) {
-    if (scope !== "mailbox")
-      throw new Problem(400, "Choose the owning mailbox for a forwarding rule");
-    await owner(env, p, box);
-    if (!doc.enabled) return;
-    if (forwards.some((a) => a.mode === "relay")) {
-      const rows = await env.DB.prepare(effective).bind(box).all<Rule>();
-      for (const row of rows.results) {
-        const prior = definition(JSON.parse(row.document));
-        if (
-          prior.stop &&
-          (row.scope !== "mailbox" || prior.order <= doc.order) &&
-          !headersOnly(prior.condition)
-        )
-          throw new Problem(409, "An earlier stop needs parsed content. Use queued resend.");
-      }
-    }
-    for (const a of forwards) {
-      if (a.reply_through) await validateReplyThrough(env, box, a.mode);
-      if (a.mode === "relay" && !headersOnly(doc.condition))
-        throw new Problem(400, "Choose queued resend for a parsed-content condition");
+  if (
+    !forwards.length &&
+    !doc.actions.some((a) => a.kind === "auto_reply" || a.kind === "never_spam")
+  )
+    return;
+  if (scope !== "mailbox") throw new Problem(400, "Choose the owning mailbox for this action");
+  await owner(env, p, box);
+  if (!doc.enabled) return;
+  if (forwards.some((a) => a.mode === "relay")) {
+    const rows = await env.DB.prepare(effective).bind(box).all<Rule>();
+    for (const row of rows.results) {
+      const prior = definition(JSON.parse(row.document));
       if (
-        a.mode === "relay" &&
-        (await env.DB.prepare(
-          "SELECT 1 FROM mailbox_screening WHERE mailbox_id=? AND (learn=1 OR screen_unknown=1)",
-        )
-          .bind(box)
-          .first())
+        prior.stop &&
+        (row.scope !== "mailbox" || prior.order <= doc.order) &&
+        !headersOnly(prior.condition)
       )
-        throw new Problem(400, "Choose queued resend when sender or content screening is enabled");
-      const current = await env.DB.prepare(
-        "SELECT 1 FROM egress_destinations WHERE id=? AND mailbox_id=? AND disabled=0 AND verified_at IS NOT NULL",
-      )
-        .bind(a.destination, box)
-        .first();
-      if (!current) throw new Problem(409, "Verify the forwarding destination first");
+        throw new Problem(409, "An earlier stop needs parsed content. Use queued resend.");
     }
+  }
+  for (const a of forwards) {
+    if (a.reply_through) await validateReplyThrough(env, box, a.mode);
+    if (a.mode === "relay" && !headersOnly(doc.condition))
+      throw new Problem(400, "Choose queued resend for a parsed-content condition");
+    if (
+      a.mode === "relay" &&
+      (await env.DB.prepare(
+        "SELECT 1 FROM mailbox_screening WHERE mailbox_id=? AND (learn=1 OR screen_unknown=1)",
+      )
+        .bind(box)
+        .first())
+    )
+      throw new Problem(400, "Choose queued resend when sender or content screening is enabled");
+    const current = await env.DB.prepare(
+      "SELECT 1 FROM egress_destinations WHERE id=? AND mailbox_id=? AND disabled=0 AND verified_at IS NOT NULL",
+    )
+      .bind(a.destination, box)
+      .first();
+    if (!current) throw new Problem(409, "Verify the forwarding destination first");
   }
 }
 

@@ -5,14 +5,18 @@ import { contentKey } from "./instance-key";
 import { mailboxAccess } from "./ops/access";
 
 const id = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+export const originalKey =
+  "COALESCE((SELECT d.raw_key FROM deliveries d WHERE d.mailbox_id=m.mailbox_id AND d.message_id=m.id LIMIT 1),CASE WHEN m.content_hash='sent-'||m.id THEN 'sent/'||m.mailbox_id||'/'||m.id||'.eml' END)";
 export const permitted = (env: Bindings, user: string, box: string, message: string) =>
   env.DB.prepare(
-    "SELECT m.attachment_count,COALESCE((SELECT d.raw_key FROM deliveries d WHERE d.mailbox_id=m.mailbox_id AND d.message_id=m.id LIMIT 1),CASE WHEN m.content_hash='sent-'||m.id THEN 'sent/'||m.mailbox_id||'/'||m.id||'.eml' END) AS raw_key FROM messages m WHERE m.id=? AND m.mailbox_id IN (SELECT b.id " +
+    "SELECT m.attachment_count,m.body_key," +
+      originalKey +
+      " AS raw_key FROM messages m WHERE m.id=? AND m.mailbox_id IN (SELECT b.id " +
       mailboxAccess +
       " AND b.id=?)",
   )
     .bind(message, user, box)
-    .first<{ attachment_count: number; raw_key: string | null }>();
+    .first<{ attachment_count: number; raw_key: string | null; body_key: string }>();
 
 type Use = "file" | "html" | "img" | "preview";
 export async function issueTicket(

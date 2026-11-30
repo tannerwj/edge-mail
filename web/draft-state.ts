@@ -16,6 +16,8 @@ export const schema = z.object({
     from: z.optional(z.string()),
     include_signature: z.optional(z.boolean()),
     rich: z.optional(z.boolean()),
+    pgp: z.optional(z.boolean()),
+    format: z.optional(z.string()),
   }),
 });
 export type Draft = z.infer<typeof schema>;
@@ -77,17 +79,20 @@ export function useDraftAutosave(box: Box, draft: Draft) {
       void flushPending();
     };
   }, [state, flush]);
-  function edit<K extends keyof Draft["content"]>(field: K, value: Draft["content"][K]) {
+  function update(values: Partial<Draft["content"]>) {
     const s = state.current,
-      snapshot = { ...s.latest, [field]: value };
+      snapshot = { ...s.latest, ...values };
     s.latest = snapshot;
     setContent(snapshot);
     if (!s.blocked) setStatus("Unsaved changes");
     clearTimeout(s.timer);
     s.timer = window.setTimeout(() => void save(), 400);
   }
+  function edit<K extends keyof Draft["content"]>(field: K, value: Draft["content"][K]) {
+    update({ [field]: value });
+  }
   function discardUnsaved() {
     state.current.latest = state.current.saved;
   }
-  return { content, status, setStatus, state, edit, save, discardUnsaved };
+  return { content, status, setStatus, state, edit, update, save, discardUnsaved };
 }

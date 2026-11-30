@@ -49,7 +49,8 @@ export async function checkErasure({
   );
   await start("owner@example.test");
   await page.goto(origin + "/mailboxes/" + box + "/trash/messages/" + m.id);
-  await page.getByRole("button", { name: "Delete permanently" }).click();
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("button", { name: "Delete permanently", exact: true }).click();
   await page.getByRole("button", { name: "Confirm permanent deletion" }).click();
   await page.waitForURL("**/trash");
   assert.equal((await request("/api/mailboxes/" + box + "/messages/" + m.id)).status, 404);

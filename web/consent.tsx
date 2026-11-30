@@ -16,6 +16,7 @@ const response = z.object({
 });
 const labels: Record<string, string> = {
   "mail.read": "Read mail and attachments",
+  "mail.draft": "Create and edit your private drafts",
   "mail.write": "Read, organize and send mail",
   admin: "Manage the instance and credentials",
 };

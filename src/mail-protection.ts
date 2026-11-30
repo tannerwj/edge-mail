@@ -1,5 +1,6 @@
 import type { Bindings } from "./env";
 import { separator } from "./wire";
+import { armorStart, armorEnd } from "./pgp-format";
 
 // These indicators describe the MIME wrapper. They make no claim about signature validity.
 export function mailProtection(contentType: string, text: string) {
@@ -13,11 +14,9 @@ export function mailProtection(contentType: string, text: string) {
       ?.split("=")[1]
       ?.trim()
       .replace(/^"|"$/g, "");
-  if (
-    mime === "multipart/encrypted" ||
-    /^-----BEGIN PGP MESSAGE-----\r?$/m.test(text.slice(0, 128).trimStart().split("\n")[0] || "")
-  )
-    return "encrypted";
+  if (mime === "multipart/encrypted")
+    return parameter("protocol") === "application/pgp-encrypted" ? "pgp" : "encrypted";
+  if (armorStart(text)) return armorEnd(text) ? "pgp" : "encrypted";
   if (
     mime === "multipart/signed" ||
     text.trimStart().startsWith("-----BEGIN PGP SIGNED MESSAGE-----")
@@ -35,14 +34,15 @@ export function mailProtection(contentType: string, text: string) {
 }
 
 export async function storedProtection(env: Bindings, key: string | null, known?: string) {
-  if (known || !key) return known || "none";
+  if ((known && known !== "encrypted") || !key) return known || "none";
   const raw = await env.MAIL.get(key, { range: { offset: 0, length: 131072 } });
-  if (!raw) return "none";
+  if (!raw) return known || "none";
   const bytes = new Uint8Array(await raw.arrayBuffer()),
     end = separator(bytes);
-  if (end < 0) return "none";
+  if (end < 0) return known || "none";
   const decoder = new TextDecoder();
   const headers = decoder.decode(bytes.subarray(0, end)).replace(/\r?\n[ \t]+/g, " ");
   const field = /^content-type:[ \t]*([^\r\n]+)/im.exec(headers)?.[1] || "";
-  return mailProtection(field, decoder.decode(bytes.subarray(end, end + 128)));
+  const found = mailProtection(field, decoder.decode(bytes.subarray(end)));
+  return found === "none" ? known || found : found;
 }

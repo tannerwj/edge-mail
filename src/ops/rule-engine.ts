@@ -1,3 +1,4 @@
+import { enqueueDraft } from "./draft-requests";
 import { queueRuleNotice } from "./rule-notifications";
 import { queueReply } from "./reply-through";
 import { indexText } from "../index-text";
@@ -90,7 +91,7 @@ export function ruleActions(
     "EXISTS(SELECT 1 FROM rule_runs WHERE message_id=? AND rule_id=? AND revision=? AND execution_id=?)";
   const guard = [id, v.rule_id, v.revision, execution];
   for (const a of actions) {
-    if (a.kind === "forward" || a.kind === "auto_reply") continue;
+    if (a.kind === "forward" || a.kind === "auto_reply" || a.kind === "never_spam") continue;
     if ("target" in a) {
       stmts.push(
         queueRuleNotice(env, a, box, { id, rule: v.rule_id, execution }, { sql: run, args: guard }),
@@ -106,6 +107,8 @@ export function ruleActions(
       continue;
     }
     if (a.kind === "label") {
+      if (a.value === "Agent reply requested")
+        stmts.push(enqueueDraft(env, box, v.owner, id, run, guard));
       stmts.push(
         env.DB.prepare(
           `INSERT INTO message_labels SELECT ?,?,? WHERE ${run} ON CONFLICT DO NOTHING`,
@@ -140,19 +143,24 @@ export async function arrivalActions(
   const box = meta.mailbox;
   if (meta.kind === "reply-through") return queueReply(env, meta, id, facts, body);
   const rules = await env.DB.prepare(effective).bind(box).all<Rule>();
-  const screening = await screenArrival(env, box, id, facts);
-  const statements = screening.writes;
-  if (screening.quarantine) return statements;
+  const matches = [];
   for (const v of rules.results) {
     const doc = definition(JSON.parse(v.document));
     if (!compileCondition(doc.condition)(facts)) continue;
+    matches.push({ v, doc });
+    if (doc.stop) break;
+  }
+  const neverSpam = matches.some(({ doc }) => doc.actions.some((a) => a.kind === "never_spam"));
+  const screening = await screenArrival(env, box, id, facts, neverSpam);
+  const statements = screening.writes;
+  if (screening.quarantine) return statements;
+  for (const { v, doc } of matches) {
     statements.push(...ruleActions(env, box, id, v, doc.actions));
     for (const a of doc.actions)
       if (a.kind === "auto_reply")
         statements.push(...(await vacationReply(env, v, a, box, id, facts)));
       else if (a.kind === "forward" && a.mode === "resend")
         statements.push(...(await queuedResend(env, v, a, box, id, facts)));
-    if (doc.stop) break;
   }
   return statements;
 }

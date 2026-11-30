@@ -2,7 +2,7 @@ import { receiveUpload } from "./uploads";
 import { mcp } from "./mcp";
 import { Problem, type Bindings } from "../env";
 import { readJson } from "../request-json";
-import { authenticateAgent, permits } from "./grants";
+import { agentScopes, authenticateAgent, permits } from "./grants";
 import { catalog } from "./catalog";
 import { executeOperation } from "./operations";
 
@@ -14,7 +14,7 @@ export async function agentHttp(req: Request, env: Bindings, url: URL) {
       resource,
       authorization_servers: [url.origin],
       bearer_methods_supported: ["header"],
-      scopes_supported: ["mail.read", "mail.write", "admin"],
+      scopes_supported: agentScopes,
     });
   try {
     const origin = req.headers.get("origin");

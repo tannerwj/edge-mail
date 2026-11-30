@@ -17,29 +17,55 @@ export async function checkLibrary({ start, page, origin, box, json, request }) 
   const body = "Pickup is ready.\n\nBring the confirmation number.";
   await page.getByLabel("Subject", { exact: true }).fill("Pickup notice");
   await page.getByLabel("Message", { exact: true }).fill(body);
-  await page.getByText("Templates and contacts", { exact: true }).click();
-  await page.getByLabel("Name this draft as a template").fill("Pickup");
-  await page.getByRole("button", { name: "Save template" }).click();
-  await page
-    .getByLabel("Saved template")
-    .getByRole("option", { name: "Pickup", exact: true })
-    .waitFor({ state: "attached" });
-  await page.getByLabel("Contact name", { exact: true }).fill("Order desk");
-  await page.getByLabel("Contact email", { exact: true }).fill("orders@fiction.test");
-  await page.getByRole("button", { name: "Save contact" }).click();
+  const open = (name) => page.getByRole("button", { name, exact: true }).click();
+  await open("Templates");
+  await open("Save draft as template");
+  await page.getByLabel("Template name").fill("Pickup");
+  await open("Save template");
+  await page.getByRole("button", { name: /Pickup Pickup notice/ }).waitFor();
+  await open("Close templates");
+  await open("Contacts");
+  await open("Add contact");
+  await page.getByLabel("Contact name").fill("Order desk");
+  await page.getByLabel("Contact email").fill("orders@fiction.test");
+  await open("Save contact");
   await page.getByRole("button", { name: "Remove contact orders@fiction.test" }).waitFor();
-  await page.getByLabel("To", { exact: true }).fill("orders");
+  await page.getByRole("button", { name: /Order desk orders@fiction.test/ }).click();
+  await page.getByRole("button", { name: "Options for orders@fiction.test in To" }).waitFor();
   assert.ok(
     (await json(path + "/contacts?q=order")).contacts.some(
       (r) => r.address === "orders@fiction.test",
     ),
   );
+  await open("Contacts");
+  await page
+    .getByRole("dialog", { name: "Contacts", exact: true })
+    .getByRole("button", { name: "Groups", exact: true })
+    .click();
+  await open("New group");
+  await page.getByLabel("Group name").fill("Pickup crew");
+  await page
+    .getByLabel("Addresses")
+    .fill("dispatch@fiction.test\nrunner@fiction.test\ndispatch@fiction.test");
+  await open("Save group");
+  await open("Add to Bcc");
+  for (const addr of ["dispatch@fiction.test", "runner@fiction.test"])
+    await page
+      .getByRole("button", { name: "Options for " + addr + " in Bcc", exact: true })
+      .waitFor();
   await page.getByLabel("Message", { exact: true }).fill("");
-  await page.getByLabel("Saved template").selectOption({ label: "Pickup" });
-  await page.getByRole("button", { name: "Use template in draft" }).click();
+  await open("Templates");
+  await page.getByRole("button", { name: /Pickup Pickup notice/ }).click();
+  await open("Use template");
   assert.equal(await page.getByLabel("Message", { exact: true }).inputValue(), body);
   await page.getByText("Saved", { exact: true }).last().waitFor();
   await start("box-owner@example.test");
+  assert.deepEqual((await json(path + "/contact-groups")).groups, [
+    {
+      name: "Pickup crew",
+      addresses: ["dispatch@fiction.test", "runner@fiction.test"],
+    },
+  ]);
   const shared = await json(path + "/library");
   assert.equal(
     shared.templates.some((t) => t.name === "Pickup"),
@@ -47,6 +73,10 @@ export async function checkLibrary({ start, page, origin, box, json, request }) 
   );
   assert.ok(shared.contacts.some((c) => c.address === "orders@fiction.test"));
   await start("reader@example.test");
+  assert.equal(
+    (await request(path + "/library", { action: "group_remove", name: "Pickup crew" })).status,
+    403,
+  );
   assert.equal(
     (await request(path + "/library", { action: "contact_remove", address: "orders@fiction.test" }))
       .status,

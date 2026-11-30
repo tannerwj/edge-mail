@@ -1,4 +1,3 @@
-import { syntheticAssistant } from "./synthetic-assistant";
 import { wakeThreads } from "../src/ops/thread-state";
 import { relayBoundary } from "./relay-boundary";
 export { MailboxLive } from "../src/live";
@@ -72,6 +71,6 @@ export default {
       for (const obj of list.objects) await ingest(env, receiptJob(obj.key), obj.key);
       return Response.json({ replayed: list.objects.length });
     }
-    return worker.fetch(req, { ...env, AI: syntheticAssistant });
+    return worker.fetch(req, env);
   },
 };

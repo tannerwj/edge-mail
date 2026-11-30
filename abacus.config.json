@@ -2,13 +2,34 @@
   "$schema": "./node_modules/@tjohnson/abacus/configs/abacus.schema.json",
   "preset": "cloudflare-worker",
   "check": {
-    "gates": ["lint", "abc", "ratchet", "tsc", "deadcode", "cycles", "dupes", "secrets", "todos"]
+    "gates": [
+      "lint",
+      "abc",
+      "ratchet",
+      "tsc",
+      "deadcode",
+      "cycles",
+      "dupes",
+      "secrets",
+      "todos"
+    ]
   },
-  "roots": ["src", "web", "scripts"],
+  "roots": [
+    "src",
+    "web",
+    "scripts"
+  ],
   "tsc": {
-    "projects": ["tsconfig.json", "web/tsconfig.json"]
+    "projects": [
+      "tsconfig.json",
+      "web/tsconfig.json"
+    ]
   },
-  "exclude": ["\\.d\\.ts$", "\\.test\\.tsx?$", "/components/ui/"],
+  "exclude": [
+    "\\.d\\.ts$",
+    "\\.test\\.tsx?$",
+    "/components/ui/"
+  ],
   "abc": {
     "budget": 60,
     "allow": {}
@@ -16,10 +37,16 @@
   "size": {
     "budgets": [
       {
-        "label": "SPA JS (all chunks, gzip)",
+        "label": "SPA JS (standard mail, gzip)",
         "dir": "dist/client/assets",
-        "match": "\\.js$",
-        "max": 286720
+        "match": "^(?!.*(?:pgp-|noble_|sha512\\.min-|nacl-fast\\.min-|legacy_ciphers\\.min-|argon2id\\.min-|unbzip2-stream\\.min-)).*\\.js$",
+        "max": 302080
+      },
+      {
+        "label": "SPA JS (on-demand OpenPGP, gzip)",
+        "dir": "dist/client/assets",
+        "match": "(?:pgp-|noble_|sha512\\.min-|nacl-fast\\.min-|legacy_ciphers\\.min-|argon2id\\.min-|unbzip2-stream\\.min-).*\\.js$",
+        "max": 167936
       },
       {
         "label": "SPA largest JS chunk (gzip)",
@@ -43,13 +70,17 @@
     "file": "abacus.ratchet.json",
     "metrics": {
       "loc": {
-        "roots": ["src"],
+        "roots": [
+          "src"
+        ],
         "slack": 0.02
       },
       "oxlintWarnings": true,
       "abcMax": true,
       "comments": {
-        "roots": ["src"],
+        "roots": [
+          "src"
+        ],
         "max": 0.3
       }
     }

@@ -81,10 +81,26 @@ export async function saveSignature(
   return { from: choice.from, signature: a.signature };
 }
 
-export async function mailboxIdentities(env: Bindings, user: User, box: string) {
+export async function mailboxIdentities(
+  env: Bindings,
+  user: User,
+  box: string,
+  includePurpose = false,
+) {
   const row = await env.DB.prepare("SELECT b.address " + mailboxAccess + " AND b.id=?")
     .bind(user.id, box)
     .first<string>("address");
   if (!row) throw new Problem(404, "Mailbox unavailable");
-  return senders(env, box, row);
+  const identities = await senders(env, box, row);
+  if (!includePurpose) return identities;
+  const notes = await env.DB.prepare(
+    "SELECT address,purpose FROM address_purposes WHERE mailbox_id=?",
+  )
+    .bind(box)
+    .all<{ address: string; purpose: string }>();
+  const purposes = new Map(notes.results.map((note) => [note.address, note.purpose]));
+  return identities.map((identity) => ({
+    ...identity,
+    purpose: purposes.get(identity.from.toLowerCase()) ?? "",
+  }));
 }

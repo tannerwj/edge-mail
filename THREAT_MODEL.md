@@ -13,6 +13,10 @@ This model covers the deployed personal Workers and the release and recovery too
 | Device to live or offline data | Keep messages scoped to the signed-in account and each authorized mailbox. | WebSockets carry invalidations after a grant check. Offline text requires opt-in and has a bounded lifetime. Reconnect, sign-out and account changes trigger a scope check or local removal. [Live connections](src/live.ts), [offline data](src/ops/offline.ts#L5) and [device handling](web/offline.tsx#L15). |
 | Operator to cloud resources | Bind deployments and restores to their intended account, environment and destination. Protect release credentials and the signing key. | The guided installer checks the selected account, domain ownership and storage bindings. Upgrades record the previous Worker version and database bookmark. The signing key is wrapped under the stage setup secret. Recovery targets separate storage and disables restored users and pending dispatch. [Installer checks](scripts/cloud-install.mjs), [key management](src/instance-key.ts#L24) and [restored records](staging/restore-worker.ts#L42). |
 
+### Opt-in OpenPGP
+
+The web origin and its browser code are trusted. Private compose fields have no form names and stay outside draft sync. Only the ciphertext enters the draft, outbox and Sent MIME. The private key and decrypted content live in the current browser view. Shared mailbox roles still control access to ciphertext. External recipients and the provider can observe mail routing headers, dates and sizes. Recipient identity depends on fingerprint verification through a trusted channel. A compromised browser or app origin can access text while the view is open.
+
 ## Scenarios to maintain in verification
 
 - **Cross-mailbox disclosure has high impact.** An authenticated reader controls URLs, IDs and query parameters. Test direct reads, search, draft and Sent privacy, stale signed links and WebSocket updates after revocation. Users with valid read access can copy bytes they already received.

@@ -104,6 +104,22 @@ async function sendExistingDraft(env: Bindings, c: Credential, box: string, a: A
     });
   return submitDraft(env, c.user, box, id, { ...a, dry_run: dry }, agent);
 }
+async function createAgentDraft(env: Bindings, c: Credential, box: string, a: Args, dry: boolean) {
+  const op = "draft_create";
+  const agent = { credential: c, op };
+  const intent = await content(env, box, a.message === undefined ? "mail_send" : "mail_reply", a);
+  const { letter, parent, mode } = intent;
+  if (dry) return { would_create: true };
+  const id =
+    a.idempotency_key === undefined
+      ? ulid()
+      : await reserve(env, c, box, {
+          key: a.idempotency_key,
+          intent: digest(JSON.stringify([op, intent])),
+        });
+  return saveDraft(env, c.user, box, undefined, { id, content: letter, parent, mode }, agent);
+}
+
 export async function writeMail(
   env: Bindings,
   c: Credential,
@@ -118,18 +134,7 @@ export async function writeMail(
   if (op === "draft_update") {
     return updateDraft(env, c, box, a, dry);
   }
-  if (op === "draft_create") {
-    const { letter, parent, mode } = await content(env, box, "mail_send", a);
-    if (dry) return { would_create: true };
-    return saveDraft(
-      env,
-      c.user,
-      box,
-      undefined,
-      { id: ulid(), content: letter, parent, mode },
-      agent,
-    );
-  }
+  if (op === "draft_create") return createAgentDraft(env, c, box, a, dry);
   if (op === "draft_send") return sendExistingDraft(env, c, box, a, dry);
   const key = requireValue(a.idempotency_key, 160);
   const planned = await content(env, box, op, a);

@@ -1,13 +1,12 @@
+import { Archive, Trash2 } from "lucide-react";
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { fileMessages, refreshMail } from "./triage-notice";
 
 export function useSelection() {
   const [ids, setIds] = useState<string[]>([]);
-  const [active, setActive] = useState(false);
   function close() {
     setIds([]);
-    setActive(false);
   }
   function toggle(id: string) {
     setIds((old) =>
@@ -18,7 +17,7 @@ export function useSelection() {
           : old,
     );
   }
-  return { ids, setIds, active, open: () => setActive(true), close, toggle };
+  return { ids, setIds, active: ids.length > 0, close, toggle };
 }
 
 export function BulkActions({
@@ -38,38 +37,45 @@ export function BulkActions({
       await refreshMail(client);
     },
   });
-  if (!selection.active)
-    return (
-      <button className="quiet" onClick={selection.open}>
-        Select messages
-      </button>
-    );
   return (
     <fieldset className="bulk-actions" disabled={save.isPending}>
-      <legend>{selection.ids.length} messages selected · Limit 200</legend>
-      <button
-        type="button"
-        className="quiet"
-        onClick={() => selection.setIds([...new Set([...selection.ids, ...loaded])].slice(0, 200))}
-      >
-        Select loaded messages
-      </button>
+      <legend>{selection.ids.length} selected</legend>
       <button type="button" className="quiet" onClick={selection.close}>
-        Cancel selection
+        Clear
       </button>
-      {selection.ids.length > 0 && (
-        <>
-          <button onClick={() => save.mutate({ field: "folder", value: "archive" })}>
-            Archive selected
+      <button
+        className="quiet bulk-icon"
+        aria-label="Archive selected"
+        title="Archive selected"
+        onClick={() => save.mutate({ field: "folder", value: "archive" })}
+      >
+        <Archive size={17} />
+      </button>
+      <button
+        className="quiet bulk-icon"
+        aria-label="Move selected to Trash"
+        title="Move selected to Trash"
+        onClick={() => save.mutate({ field: "folder", value: "trash" })}
+      >
+        <Trash2 size={17} />
+      </button>
+      <details className="bulk-more">
+        <summary>More actions</summary>
+        <div>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() =>
+              selection.setIds([...new Set([...selection.ids, ...loaded])].slice(0, 200))
+            }
+          >
+            Select loaded messages
           </button>
-          <button onClick={() => save.mutate({ field: "is_read", value: true })}>
+          <button className="quiet" onClick={() => save.mutate({ field: "is_read", value: true })}>
             Mark selected read
           </button>
-          <button onClick={() => save.mutate({ field: "is_read", value: false })}>
+          <button className="quiet" onClick={() => save.mutate({ field: "is_read", value: false })}>
             Mark selected unread
-          </button>
-          <button onClick={() => save.mutate({ field: "folder", value: "trash" })}>
-            Move selected to Trash
           </button>
           <label>
             Label for selected messages
@@ -85,8 +91,8 @@ export function BulkActions({
           >
             Apply label
           </button>
-        </>
-      )}
+        </div>
+      </details>
       {selection.ids.length === 200 && <p role="status">Selection limit reached (200 messages).</p>}
       {save.error && <p role="alert">{save.error.message}</p>}
     </fieldset>

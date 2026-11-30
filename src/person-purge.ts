@@ -35,19 +35,17 @@ export async function preparePerson(env: ErasureStore, r: PersonRecord) {
     actor(
       "UPDATE rule_runs SET actions='[]' WHERE EXISTS(SELECT 1 FROM rule_versions v WHERE v.owner=? AND v.rule_id=rule_runs.rule_id AND v.revision=rule_runs.revision)",
     ),
-    db
-      .prepare("UPDATE rule_versions SET document=? WHERE owner=?")
-      .bind(
-        JSON.stringify({
-          name: "Erased rule",
-          enabled: false,
-          order: 0,
-          stop: false,
-          condition: { field: "subject", op: "equals", value: "erased" },
-          actions: [{ kind: "mark_read" }],
-        }),
-        r.target,
-      ),
+    db.prepare("UPDATE rule_versions SET document=? WHERE owner=?").bind(
+      JSON.stringify({
+        name: "Erased rule",
+        enabled: false,
+        order: 0,
+        stop: false,
+        condition: { field: "subject", op: "equals", value: "erased" },
+        actions: [{ kind: "mark_read" }],
+      }),
+      r.target,
+    ),
     db
       .prepare(
         "INSERT OR IGNORE INTO person_cleanup(target,path,prefix) SELECT ?, 'temporary/uploads/'||id,0 FROM agent_uploads WHERE mailbox_id IN (" +
@@ -83,6 +81,8 @@ export async function preparePerson(env: ErasureStore, r: PersonRecord) {
       "oauth_pending",
       "push_devices",
       "saved_searches",
+      "sidebar_layouts",
+      "draft_requests",
     ].map((t) => actor("DELETE FROM " + t + " WHERE actor=?")),
     ...["user_emails", "domain_admins", "mailbox_members", "sender_images"].map((t) =>
       actor("DELETE FROM " + t + " WHERE user_id=?"),
@@ -122,6 +122,7 @@ async function removeBox(env: ErasureStore, box: string) {
     "receipt_preferences",
     "temporary_addresses",
     "contacts",
+    "contact_groups",
     "compose_templates",
     "mailbox_ai",
     "saved_searches",

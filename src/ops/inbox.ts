@@ -1,9 +1,10 @@
 import { conversationPage } from "./conversation-page";
 import { claimLabel } from "./conversation-claim";
+import { armorEnd, armorStart, pgpNotice } from "../pgp-format";
 import { storedProtection } from "../mail-protection";
 import { listTarget } from "./list-unsubscribe";
 import { threadState } from "./thread-views";
-import { deliverySummary } from "./delivery-summary";
+import { deliveryIssues, deliverySummary } from "./delivery-summary";
 import { type Bindings, type Principal, Problem } from "../env";
 import { human, mailboxAccess } from "./access";
 import { folderList } from "./folder-list";
@@ -57,17 +58,18 @@ export async function inbox(
   const simple =
     grouped && !search.get("q") && ["inbox", "archive", "spam", "trash", "sent"].includes(folder);
   const statement = simple ? folderList(env, id, mailbox, folder, at, messageId) : general;
-  const rows = await statement.all<{ id: string; received_at: string }>();
+  const rows = await statement.all<{ id: string; received_at: string; folder: string }>();
   const messages = rows.results.slice(0, 50),
     last = messages.at(-1);
   return {
-    messages,
+    messages: await deliveryIssues(env, messages),
     next: rows.results.length > 50 && last ? last.received_at + "~" + last.id : null,
   };
 }
 export async function readMessage(env: Bindings, p: Principal, mailbox: string, id: string) {
   const message =
-    await env.DB.prepare(`SELECT (SELECT recipients FROM message_metadata WHERE message_id=messages.id) recipients,(SELECT cc FROM message_metadata WHERE message_id=messages.id) cc,id,sender,subject,received_at,attachment_count,body_key,folder,is_read,starred,EXISTS(SELECT 1 FROM outbox o WHERE o.id=messages.id AND o.mailbox_id=messages.mailbox_id AND json_extract(o.letter,'$.html') IS NOT NULL) AS sent_html,(SELECT reason FROM mail_assessment WHERE message_id=messages.id) AS screening FROM messages
+    await env.DB.prepare(`SELECT (SELECT recipients FROM message_metadata WHERE message_id=messages.id) recipients,(SELECT cc FROM message_metadata WHERE message_id=messages.id) cc,id,sender,subject,received_at,attachment_count,body_key,folder,is_read,starred,EXISTS(SELECT 1 FROM outbox o WHERE o.id=messages.id AND o.mailbox_id=messages.mailbox_id AND json_extract(o.letter,'$.html') IS NOT NULL) AS sent_html,(SELECT reason FROM mail_assessment WHERE message_id=messages.id) AS screening,
+      EXISTS(SELECT 1 FROM sender_list s WHERE s.scope_id=messages.mailbox_id AND s.pattern=lower(messages.sender) AND s.disposition='block') AS sender_blocked FROM messages
     WHERE id=? AND mailbox_id IN (SELECT b.id ${mailboxAccess} AND b.id=?)`)
       .bind(id, human(p).id, mailbox)
       .first<{ id: string; body_key: string; folder: string; sent_html: number }>();
@@ -86,13 +88,18 @@ export async function readMessage(env: Bindings, p: Principal, mailbox: string, 
     .bind(mailbox, id)
     .all<{ label: string }>();
   const conversation = await conversationPage(env, human(p), mailbox, id);
+  const text = await body.text();
+  const protection =
+    armorStart(text) && armorEnd(text)
+      ? "pgp"
+      : await storedProtection(
+          env,
+          deliveries.results[0]?.raw_key || null,
+          body.customMetadata?.protection,
+        );
   return {
     ...fields,
-    protection: await storedProtection(
-      env,
-      deliveries.results[0]?.raw_key || null,
-      body.customMetadata?.protection,
-    ),
+    protection,
     unsubscribeHost:
       body.customMetadata?.list === "no"
         ? null
@@ -105,7 +112,7 @@ export async function readMessage(env: Bindings, p: Principal, mailbox: string, 
       !!env.CONTENT_ORIGIN &&
       (deliveries.results.length > 0 || !!sent_html) &&
       body.customMetadata?.formatted !== "no",
-    body: await body.text(),
+    body: protection === "pgp" ? pgpNotice : text,
     deliveries: deliveries.results.map(({ raw_key: _, ...delivery }) => delivery),
   };
 }

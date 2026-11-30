@@ -1,3 +1,4 @@
+import { encryptedParts } from "../pgp-format";
 import { attachmentType } from "./compose-files";
 import { Buffer } from "node:buffer";
 import type { Outgoing } from "./outbox";
@@ -24,6 +25,10 @@ function plan(item: Envelope, mail: Outgoing, headers: Record<string, string>): 
     "MIME-Version: 1.0",
   ];
   const boundary = "edge-mail-" + item.id;
+  if (mail.pgp) {
+    head.push("Message-ID: <" + item.id + "@" + item.from_addr.split("@")[1] + ">");
+    return [[...head, ...encryptedParts(boundary, mail.body)].join(crlf)];
+  }
   const files = mail.files || [];
   if (files.length)
     head.push('Content-Type: multipart/mixed; boundary="' + boundary + '"', "", "--" + boundary);

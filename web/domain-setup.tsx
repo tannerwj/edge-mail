@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import * as z from "zod/mini";
 import { Form } from "./settings-form";
@@ -61,22 +62,24 @@ export function DomainSetup({
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Receiving domain setup</summary>
-      <label>
-        Receiving domain
-        <select
-          value={id}
-          onChange={(e) => {
-            setId(e.target.value);
-            standards.reset();
-          }}
-        >
-          {domains.map((d) => (
-            <option value={d.id} key={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {domains.length > 1 && (
+        <label>
+          Receiving domain
+          <select
+            value={id}
+            onChange={(e) => {
+              setId(e.target.value);
+              standards.reset();
+            }}
+          >
+            {domains.map((d) => (
+              <option value={d.id} key={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {expanded && domains[0] && (
         <Form
           title="Create a mailbox"
@@ -125,22 +128,8 @@ export function DomainSetup({
               mailboxes={mailboxes.filter((b) => b.domain_id === id)}
             />
           )}
-          <dl>
-            {(["mx", "spf", "dmarc"] as const).map((k) => (
-              <React.Fragment key={k}>
-                <dt>{k.toUpperCase()}</dt>
-                <dd>
-                  {report.data[k].length
-                    ? report.data[k].map((v) => (
-                        <div key={v}>
-                          <code>{v}</code>
-                        </div>
-                      ))
-                    : "None published at this name"}
-                </dd>
-              </React.Fragment>
-            ))}
-          </dl>
+          <DnsRecords records={report.data} />
+          <DmarcVisibility records={report.data.dmarc} />
           <p>
             Run <code>pnpm domain:check {report.data.domain}</code> from the operator checkout to
             verify the zone, signing selector, routing rules and event subscription.
@@ -239,5 +228,65 @@ function RecipientRoute({
         to connect it.
       </p>
     </>
+  );
+}
+
+function DnsRecords({ records }: { records: z.infer<typeof result> }) {
+  return (
+    <section className="dns-records" aria-labelledby="dns-record-heading">
+      <h3 id="dns-record-heading">Published DNS records</h3>
+      <dl>
+        {(["mx", "spf", "dmarc"] as const).map((key) => (
+          <div key={key}>
+            <dt>
+              {key.toUpperCase()}{" "}
+              <span data-found={!!records[key].length}>
+                {records[key].length ? "Found" : "Missing"}
+              </span>
+            </dt>
+            <dd>
+              {records[key].length
+                ? records[key].map((value) => <code key={value}>{value}</code>)
+                : "None published at this name"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function DmarcVisibility({ records }: { records: string[] }) {
+  const policy =
+    records.length === 1
+      ? records[0]
+          .match(/(?:^|;)\s*p\s*=\s*(none|quarantine|reject)\s*(?:;|$)/i)?.[1]
+          ?.toLowerCase()
+      : undefined;
+  const reporting = records.length === 1 && /(?:^|;)\s*rua\s*=\s*[^;\s]/i.test(records[0]);
+  return (
+    <section aria-label="DMARC reporting">
+      <h3>DMARC reporting</h3>
+      {records.length > 1 ? (
+        <p>Multiple DMARC records were found at this name.</p>
+      ) : (
+        <>
+          {policy && (
+            <p>
+              Published policy <code>p={policy}</code>
+              {policy === "none" && " · Monitoring only"}
+            </p>
+          )}
+          <p>
+            {reporting
+              ? "An aggregate report destination is published."
+              : "No aggregate report destination (rua) is published at this name."}
+          </p>
+        </>
+      )}
+      <Link to="/settings/$section" params={{ section: "operations" }} hash="dmarc-reports">
+        DMARC aggregate reports
+      </Link>
+    </section>
   );
 }

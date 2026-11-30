@@ -1,3 +1,5 @@
+import { claimDraftRequest, finishDraftRequest } from "../ops/draft-requests";
+import { drafts, threadDrafts } from "../ops/drafts";
 import { directory } from "./directory";
 import { addDestination } from "./destinations";
 import { destinations } from "../ops/destinations";
@@ -74,7 +76,7 @@ function threadSearch(env: Bindings, c: Credential, box: string, args: Record<st
     new URLSearchParams({
       group: "thread",
       q: typeof args.q === "string" ? args.q : "",
-      ...(typeof args.cursor === "string" ? { cursor: args.cursor } : {}),
+      ...(typeof args.cursor === "string" ? { before: args.cursor } : {}),
     }),
   );
 }
@@ -109,12 +111,33 @@ export async function executeOperation(
   if (name === "upload_create") return createUpload(env, c, box, args, preview);
   if (name === "thread_get") return threadGet(env, box, args);
   if (name.startsWith("thread_") && op.write) return threadAction(env, c, box, name, args, preview);
-  if (name.startsWith("mail_") || name.startsWith("draft_"))
-    return writeMail(env, c, box, name, args, preview);
+  if (name.startsWith("draft_")) return draftOperation(env, c, box, name, args, preview);
+  if (name.startsWith("mail_")) return writeMail(env, c, box, name, args, preview);
   if (name.startsWith("rule_") && name !== "rule_list")
     return agentRule(env, c, box, name, args, preview);
   if (name === "outbox_get") return outbox(env, c.user, box, requireValue(args.id, 26));
   return otherOperation(env, c, box, name, args, preview);
+}
+function draftOperation(
+  env: Bindings,
+  c: Credential,
+  box: string,
+  name: string,
+  args: Record<string, unknown>,
+  dry: boolean,
+) {
+  switch (name) {
+    case "draft_request_claim":
+      return claimDraftRequest(env, c, box, dry);
+    case "draft_request_finish":
+      return finishDraftRequest(env, c, box, args, dry);
+    case "draft_list":
+      return args.thread === undefined
+        ? drafts(env, c.user, box)
+        : threadDrafts(env, c.user, box, requireValue(args.thread, 26));
+    default:
+      return writeMail(env, c, box, name, args, dry);
+  }
 }
 function otherOperation(
   env: Bindings,

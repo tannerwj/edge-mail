@@ -1,16 +1,6 @@
 import type { User } from "./ops/access";
 
 export interface Bindings extends WorkerBindings {
-  AI?: {
-    run(
-      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-      input: {
-        messages: { role: "system" | "user"; content: string }[];
-        max_tokens: number;
-        temperature: number;
-      },
-    ): Promise<unknown>;
-  };
   INSTALL_WORKER?: string;
   MAIL_ACCOUNT_ID?: string;
   ACCOUNT_ANALYTICS_TOKEN?: string;

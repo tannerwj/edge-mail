@@ -1,3 +1,4 @@
+import { MailListHeader } from "./mail-folder";
 import { ListActions } from "./list-actions";
 import { messagePerson } from "./recipient-header";
 import { RefreshCw, Paperclip, UserRoundCheck } from "lucide-react";
@@ -6,12 +7,11 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { api, inboxSchema, type Box, type Workspace } from "./api";
 import { destination, type MailView } from "./navigation";
-import { MailFilter } from "./mail-search";
+import { clearSearch, MailFilter } from "./mail-search";
 import { BulkActions, useSelection } from "./bulk-actions";
 import { Reader } from "./reader";
 import { ConversationList } from "./conversation-list";
 import { useListWidth } from "./pane-divider";
-import { MailAssistant } from "./assistant";
 import { useMailGestures } from "./gestures";
 import { MailCommands } from "./commands";
 import { EmptyReader, SenderAvatar, Status, formatDate } from "./mail-display";
@@ -28,23 +28,25 @@ const emptyFolders: Record<string, string> = {
 };
 function listHeading(box: Box | undefined, view: MailView, scope: Box[]) {
   const unified = view.view === "unified";
-  const title = unified
-    ? view.domain
-      ? scope[0]?.address.split("@")[1] || "Domain inbox"
-      : view.folder === "sent"
+  const scopeName = view.domain ? scope[0]?.address.split("@")[1] || "Domain inbox" : "All inboxes";
+  const title = view.q
+    ? "Search results"
+    : unified
+      ? view.folder === "sent"
         ? "All sent"
-        : "All inboxes"
-    : view.q
-      ? "Search results"
+        : scopeName
       : (view.folder || "Inbox").replace(/^./, (c) => c.toUpperCase());
+  const mailboxes = scope.length + (scope.length === 1 ? " mailbox" : " mailboxes");
+  const unread = scope.reduce((n, b) => n + (b.unread || 0), 0);
   const caption = unified
-    ? scope.length +
-      (scope.length === 1 ? " mailbox" : " mailboxes") +
-      " · " +
-      scope.reduce((n, b) => n + (b.unread || 0), 0) +
-      " unread"
+    ? view.folder === "sent"
+      ? mailboxes
+      : mailboxes + " · " + unread + " unread"
     : box?.display_name;
-  return { title, caption };
+  return {
+    title,
+    caption,
+  };
 }
 function useConversations(box: Box | undefined, view: MailView, unified: boolean) {
   return useInfiniteQuery({
@@ -93,16 +95,16 @@ function ConversationLink({
     <Link
       {...destination({ ...view, box: target, message: m.id })}
       className={"item " + (selected === m.id ? "selected" : "")}
+      data-unread={m.is_read ? undefined : true}
+      aria-current={selected === m.id ? "page" : undefined}
     >
-      <SenderAvatar sender={person} />
+      <span className="row-sender">
+        {!m.is_read && <span className="row-unread" role="img" aria-label="Unread" />}
+        <SenderAvatar sender={m.folder === "sent" ? person.slice(3) : person} />
+      </span>
       <span className="message-text">
         <span className="row">
           <strong>{person}</strong>
-          {mailbox && (
-            <small className="row-mailbox" title={mailbox}>
-              {mailbox}
-            </small>
-          )}
           {m.attachment_count > 0 && (
             <span role="img" aria-label={m.attachment_count + " attachments"}>
               <Paperclip size={13} />
@@ -123,14 +125,39 @@ function ConversationLink({
           {m.subject || "(No subject)"}
           {m.message_count > 1 ? " · " + m.message_count : ""}
         </b>
-        <span className="snippet">{m.snippet}</span>
+        <MessagePreview message={m} mailbox={mailbox} />
       </span>
     </Link>
+  );
+}
+function MessagePreview({
+  message: { snippet, delivery_issues: issue },
+  mailbox,
+}: {
+  message: { snippet: string; delivery_issues?: { complaint: number; failed: number } };
+  mailbox?: string;
+}) {
+  if (!snippet && !mailbox && !issue?.complaint && !issue?.failed) return null;
+  return (
+    <span className="row-preview">
+      {!!issue?.failed && <small className="row-mailbox delivery-issue">Delivery failed</small>}
+      {!!issue?.complaint && <small className="row-mailbox delivery-issue">Spam complaint</small>}
+      {mailbox && (
+        <small className="row-mailbox" title={mailbox}>
+          {mailbox}
+        </small>
+      )}
+      {snippet && <span className="snippet">{snippet}</span>}
+    </span>
   );
 }
 export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: Workspace }) {
   const unified = view.view === "unified";
   const scope = space.mailboxes.filter((b) => !view.domain || b.domain_id === view.domain);
+  const owners = new Map(scope.map((mailbox) => [mailbox.id, mailbox]));
+  const names = new Map<string, number>();
+  for (const mailbox of scope)
+    names.set(mailbox.display_name, (names.get(mailbox.display_name) ?? 0) + 1);
   const { title, caption } = listHeading(box, view, scope);
   const selection = useSelection();
   const navigate = useNavigate(),
@@ -156,37 +183,38 @@ export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: 
       className={"panes " + (selected ? "reading" : "")}
     >
       <section className="list" id="mail-conversations">
-        <header>
-          <div>
-            <small>
-              {caption}
-              {!unified && box && !box.can_edit && " · Read-only mailbox"}
-            </small>
-            <h1>{title}</h1>
-          </div>
-          <div className="list-toolbar">
-            <MailCommands move={(direction) => void moveMessage(direction)} />
-            <button className="quiet" onClick={() => void q.refetch()} aria-label="Refresh inbox">
-              <RefreshCw size={15} />
-            </button>
-          </div>
-        </header>
+        <MailListHeader
+          title={title}
+          caption={
+            view.q
+              ? undefined
+              : caption + (!unified && box && !box.can_edit ? " · Read-only mailbox" : "")
+          }
+        >
+          <MailCommands move={(direction) => void moveMessage(direction)} />
+          <button
+            className="quiet"
+            onClick={() => void q.refetch()}
+            aria-label="Refresh inbox"
+            title="Refresh inbox"
+            disabled={q.isRefetching}
+          >
+            <RefreshCw size={15} />
+          </button>
+        </MailListHeader>
         {box && (
           <>
-            <MailFilter box={box} view={view} scope={unified ? title : undefined} />
-            <div className="list-tools">
-              {!unified && <MailAssistant box={box} />}
-              {(unified ? scope.some((b) => b.can_edit) : !!box.can_edit) && (
+            <MailFilter box={box} view={view} space={space} />
+            {selection.active && (
+              <div className="list-tools">
                 <BulkActions
                   selection={selection}
                   loaded={messages
-                    .filter(
-                      (m) => !unified || scope.some((b) => b.id === m.mailbox_id && b.can_edit),
-                    )
+                    .filter((m) => !unified || owners.get(m.mailbox_id || "")?.can_edit)
                     .map((m) => m.id)}
                 />
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
         {!q.data ? (
@@ -195,24 +223,23 @@ export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: 
           view.q && box ? (
             <div className="empty">
               <p>No messages match this search.</p>
-              <Link {...destination({ ...view, box: box.id, q: undefined, message: undefined })}>
-                Clear search
-              </Link>
+              <Link {...clearSearch(view, box.id)}>Clear search</Link>
             </div>
           ) : (
             <p className="empty">{emptyFolders[view.folder || ""] || "No messages yet."}</p>
           )
         ) : (
           <ConversationList rows={messages} selected={selected}>
-            {(m) => (
-              <InboxRow
-                m={m}
-                owner={unified ? scope.find((b) => b.id === m.mailbox_id) : box}
-                view={view}
-                unified={unified}
-                selection={selection}
-              />
-            )}
+            {(m) => {
+              const owner = unified ? owners.get(m.mailbox_id || "") : box;
+              const mailbox =
+                unified && owner
+                  ? names.get(owner.display_name) === 1
+                    ? owner.display_name
+                    : owner.address
+                  : undefined;
+              return <InboxRow {...{ m, owner, mailbox, view, selection }} />;
+            }}
           </ConversationList>
         )}
         {q.hasNextPage && (
@@ -237,32 +264,27 @@ function InboxRow({
   m,
   owner,
   view,
-  unified,
+  mailbox,
   selection,
 }: {
   m: ReturnType<typeof inboxSchema.parse>["messages"][number];
   owner?: Box;
   view: MailView;
-  unified: boolean;
+  mailbox?: string;
   selection: ReturnType<typeof useSelection>;
 }) {
-  const row = (
-    <ConversationLink
-      m={m}
-      box={owner}
-      view={view}
-      mailbox={unified ? owner?.display_name : undefined}
-    />
-  );
+  const row = <ConversationLink m={m} box={owner} view={view} mailbox={mailbox} />;
   return (
-    <div key={m.id} className="message-row">
-      {!!owner?.can_edit && selection.active && (
-        <input
-          type="checkbox"
-          aria-label={"Select message " + (m.subject || "(No subject)")}
-          checked={selection.ids.includes(m.id)}
-          onChange={() => selection.toggle(m.id)}
-        />
+    <div className="message-row" data-selected={selection.ids.includes(m.id) || undefined}>
+      {!!owner?.can_edit && (
+        <label className="message-select">
+          <input
+            type="checkbox"
+            aria-label={"Select message " + (m.subject || "(No subject)")}
+            checked={selection.ids.includes(m.id)}
+            onChange={() => selection.toggle(m.id)}
+          />
+        </label>
       )}
       {owner?.can_edit &&
       !selection.active &&

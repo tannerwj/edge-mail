@@ -19,21 +19,38 @@ async function checked(url: string, init?: RequestInit) {
   if (!res.ok) throw Error((await res.json()).error || "Archive request failed");
   return res;
 }
-export async function importArchive(box: string, file: File, tick: Tick) {
-  let count = 0;
-  for await (const msg of archiveEntries(file)) {
-    await checked("/api/mailboxes/" + box + "/archive", {
-      method: "POST",
-      headers: {
-        "content-type": "message/rfc822",
-        "x-archive-from": /^[\x21-\x7e]{1,254}$/.test(msg.from) ? msg.from : "MAILER-DAEMON",
-        "x-archive-date": msg.date,
-      },
-      body: msg.body,
-    });
-    tick(++count);
+function uploadOriginal(box: string, body: Blob, metadata?: { from: string; date: string }) {
+  const headers = new Headers({ "content-type": "message/rfc822" });
+  if (metadata) {
+    headers.set(
+      "x-archive-from",
+      /^[\x21-\x7e]{1,254}$/.test(metadata.from) ? metadata.from : "MAILER-DAEMON",
+    );
+    headers.set("x-archive-date", metadata.date);
   }
-  return count;
+  return checked("/api/mailboxes/" + box + "/archive", { method: "POST", headers, body });
+}
+
+export async function importArchive(box: string, files: File[], tick: Tick) {
+  let count = 0;
+  for (const file of files) {
+    try {
+      if (/\.eml$/i.test(file.name)) {
+        await uploadOriginal(box, file);
+        tick(++count);
+      } else {
+        for await (const msg of archiveEntries(file)) {
+          await uploadOriginal(box, msg.body, msg);
+          tick(++count);
+        }
+      }
+    } catch (error) {
+      throw Error(
+        file.name + ": " + (error instanceof Error ? error.message : "Import interrupted"),
+        { cause: error },
+      );
+    }
+  }
 }
 async function sink(name: string) {
   const picker = (

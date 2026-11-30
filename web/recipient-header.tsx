@@ -1,4 +1,5 @@
-import { SenderAvatar } from "./mail-display";
+import { ChevronDown } from "lucide-react";
+import { formatDate, SenderAvatar } from "./mail-display";
 import type { detailSchema } from "./api";
 export function messagePerson(m: {
   folder: string;
@@ -14,10 +15,12 @@ export function RecipientHeader({ m }: { m: ReturnType<typeof detailSchema.parse
   return (
     <div className="byline">
       <SenderAvatar sender={m.sender} />
-      <div>
+      <div className="sender-info">
         <strong>{messagePerson(m)}</strong>
         <details className="recipient-details">
-          <summary>Recipients</summary>
+          <summary>
+            Recipients <ChevronDown size={12} />
+          </summary>
           <dl>
             <dt>From</dt>
             <dd>{m.sender}</dd>
@@ -31,8 +34,14 @@ export function RecipientHeader({ m }: { m: ReturnType<typeof detailSchema.parse
             )}
           </dl>
         </details>
-        <small>{new Date(m.received_at).toLocaleString()}</small>
       </div>
+      <time
+        className="message-date"
+        dateTime={m.received_at}
+        title={new Date(m.received_at).toLocaleString()}
+      >
+        {formatDate(m.received_at)}
+      </time>
     </div>
   );
 }

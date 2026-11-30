@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type Bindings, Problem, requireValue } from "../env";
 import { mailboxAccess, type User } from "./access";
 import { parseSearch } from "../search";
@@ -8,6 +9,7 @@ export async function unifiedInbox(env: Bindings, u: User, url: URL) {
   params.set("group", "thread");
   return inbox(env, u, { domain: params.get("domain") || "" }, params);
 }
+const idFor = (query: string) => createHash("sha256").update(query).digest("base64url");
 export async function searchBookmarks(
   env: Bindings,
   u: User,
@@ -30,18 +32,29 @@ export async function searchBookmarks(
         .run();
     else if (data.action === "save") {
       const saved = await env.DB.prepare(
-        "INSERT INTO saved_searches SELECT id,?,? FROM mailboxes WHERE id IN (" +
+        "INSERT INTO saved_searches(mailbox_id,actor,query,name) SELECT id,?,?,? FROM mailboxes WHERE id IN (" +
           permitted +
-          ") AND ((SELECT count(*) FROM saved_searches WHERE actor=? AND mailbox_id=?)<50 OR EXISTS(SELECT 1 FROM saved_searches WHERE actor=? AND mailbox_id=? AND query=?)) ON CONFLICT DO UPDATE SET query=excluded.query RETURNING query",
+          ") AND ((SELECT count(*) FROM saved_searches WHERE actor=? AND mailbox_id=?)<50 OR EXISTS(SELECT 1 FROM saved_searches WHERE actor=? AND mailbox_id=? AND query=?)) ON CONFLICT DO UPDATE SET name=coalesce(excluded.name,saved_searches.name) RETURNING query",
       )
-        .bind(u.id, q, u.id, box, u.id, box, u.id, box, q)
+        .bind(
+          u.id,
+          q,
+          data.name === undefined ? null : requireValue(data.name, 80),
+          u.id,
+          box,
+          u.id,
+          box,
+          u.id,
+          box,
+          q,
+        )
         .first();
       if (!saved) throw new Problem(409, "There are already 50 saved searches in this mailbox");
     } else throw new Problem(400, "Choose save or remove");
   }
-  const result = await env.DB.batch([
+  const result = await env.DB.batch<{ query: string; label: string; name: string | null }>([
     env.DB.prepare(
-      "SELECT query FROM saved_searches WHERE actor=? AND mailbox_id IN (" +
+      "SELECT query,name FROM saved_searches WHERE actor=? AND mailbox_id IN (" +
         permitted +
         ") ORDER BY query",
     ).bind(u.id, u.id, box),
@@ -51,5 +64,15 @@ export async function searchBookmarks(
         ") ORDER BY label LIMIT 100",
     ).bind(u.id, box),
   ]);
-  return { searches: result[0].results, labels: result[1].results };
+  return {
+    searches: result[0].results.map(({ query, name }) => ({
+      query,
+      name,
+      id: idFor(query),
+    })),
+    labels: result[1].results.map(({ label }) => ({
+      label,
+      id: idFor('label:"' + label + '"'),
+    })),
+  };
 }

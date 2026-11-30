@@ -5,9 +5,8 @@ import * as z from "zod/mini";
 import { Problem, type Bindings } from "../env";
 import { mailboxAccess, type User } from "../ops/access";
 
-const scopes = z
-  .array(z.enum(["mail.read", "mail.write", "admin"]))
-  .check(z.minLength(1), z.maxLength(3));
+export const agentScopes = ["mail.read", "mail.draft", "mail.write", "admin"] as const;
+const scopes = z.array(z.enum(agentScopes)).check(z.minLength(1), z.maxLength(agentScopes.length));
 const selection = z.nullable(
   z
     .array(z.string().check(z.regex(/^[0-9A-HJKMNP-TV-Z]{26}$/)))
@@ -51,7 +50,7 @@ export function permits(allowed: Scope[], scope: Scope) {
   return (
     allowed.includes("admin") ||
     allowed.includes(scope) ||
-    (scope === "mail.read" && allowed.includes("mail.write"))
+    ((scope === "mail.read" || scope === "mail.draft") && allowed.includes("mail.write"))
   );
 }
 export async function resolveGrant(
@@ -78,7 +77,7 @@ export async function resolveGrant(
     )
   )
     throw new Problem(401, "Grant expired or revoked");
-  let allowed: Scope[] = ["mail.read", "mail.write", "admin"],
+  let allowed: Scope[] = [...agentScopes],
     boxes: string[] | null = null;
   for (const r of results) {
     const s = scopes.parse(JSON.parse(r.scopes));

@@ -7,6 +7,8 @@ import { api, type Workspace } from "./api";
 const grant = z.object({
   id: z.string(),
   name: z.string(),
+  scopes: z.string(),
+  boxes: z.nullable(z.string()),
   expires: z.number(),
   revoked: z.nullable(z.number()),
   last_used: z.nullable(z.number()),
@@ -14,12 +16,41 @@ const grant = z.object({
   daily_cap: z.nullable(z.number()),
   review_egress: z.nullable(z.number()),
 });
+function GrantScope({ grant: g, space }: { grant: z.infer<typeof grant>; space: Workspace }) {
+  const scopes = z.array(z.string()).parse(JSON.parse(g.scopes));
+  const permissions: Record<string, string> = {
+    "mail.read": "Read mail",
+    "mail.draft": "Save and edit drafts",
+    "mail.write": "Write mail",
+    admin: "Administer instance",
+  };
+  const boxes =
+    g.boxes === null
+      ? "All permitted mailboxes"
+      : z
+          .array(z.string())
+          .parse(JSON.parse(g.boxes))
+          .map(
+            (id) => space.mailboxes.find((box) => box.id === id)?.address ?? "Unavailable mailbox",
+          )
+          .join(", ");
+  return (
+    <div className="grant-scope">
+      <small>
+        {boxes} · {scopes.map((scope) => permissions[scope] || scope).join(", ")}
+      </small>
+    </div>
+  );
+}
 function PermissionFields({ space }: { space: Workspace }) {
   return (
     <fieldset>
       <legend>Permissions</legend>
       <label>
         <input type="checkbox" name="scope" value="mail.read" defaultChecked /> Read mail
+      </label>
+      <label>
+        <input type="checkbox" name="scope" value="mail.draft" /> Save and edit drafts
       </label>
       <label>
         <input type="checkbox" name="scope" value="mail.write" /> Write mail
@@ -136,6 +167,7 @@ export function AgentSettings({ space }: { space: Workspace }) {
             {g.send_mode && g.send_mode !== "allow" && " · " + g.send_mode.replaceAll("_", " ")}
             {g.daily_cap && " · " + g.daily_cap + " recipients per day"}
             {g.review_egress === 1 && " · Egress requires approval"}
+            <GrantScope grant={g} space={space} />
             {!g.revoked && (
               <button disabled={busy} onClick={() => void revoke(g.id)}>
                 Revoke {g.name}

@@ -1,5 +1,11 @@
 # Edge Mail changelog
 
+## 0.2.7 · Opt-in OpenPGP and everyday mail
+
+- Encrypt a private subject and text in the browser and send it as PGP/MIME. Open PGP/MIME and inline OpenPGP locally with your own key.
+- Add compound filing rules, dated vacation replies, contact groups, and Sent delivery warnings.
+- Improve workspace and mobile navigation, attachment browsing, draft request review, and scheduled-send conflict handling.
+
 ## 0.2.6 · Shared conversations and combined folders
 
 All drafts, All scheduled and All sent show the originating mailbox. An editor can claim a conversation, see who is answering, and release it for a colleague. Expand individual replies in the reader or jump to the latest unread message. On a phone, use the inbox row menu to archive a conversation or snooze it until tomorrow morning, with Undo. Enable swipe shortcuts in Preferences to do the same with a gesture.

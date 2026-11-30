@@ -48,9 +48,9 @@ export function FormattedBody({
         }
       }
     };
-    if (href) window.addEventListener("message", message);
+    window.addEventListener("message", message);
     return () => window.removeEventListener("message", message);
-  }, [href]);
+  }, []);
   return (
     <>
       {enabled && signed.data?.href !== null && (
@@ -88,6 +88,7 @@ export function FormattedBody({
       {signed.error && <p role="alert">{signed.error.message}</p>}
       {href ? (
         <iframe
+          key={href}
           className="formatted-body"
           title="Formatted message"
           ref={frame}

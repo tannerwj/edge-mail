@@ -195,6 +195,7 @@ export function DraftRecipients({
   edit: (field: Field, value: string) => void;
 }) {
   const [copies, setCopies] = useState(!!(content.cc || content.bcc));
+  const hasCopies = !!(content.cc || content.bcc);
   function move(from: Field, to: Field, value: string) {
     edit(
       from,
@@ -220,16 +221,18 @@ export function DraftRecipients({
     <>
       <div className="compose-to">
         {row("to")}
-        <button
-          type="button"
-          className="quiet"
-          aria-expanded={copies}
-          onClick={() => setCopies(!copies)}
-        >
-          Cc / Bcc
-        </button>
+        {!hasCopies && (
+          <button
+            type="button"
+            className="quiet"
+            aria-expanded={copies}
+            onClick={() => setCopies(!copies)}
+          >
+            Cc / Bcc
+          </button>
+        )}
       </div>
-      {copies && (
+      {(copies || hasCopies) && (
         <>
           {row("cc")}
           {row("bcc")}

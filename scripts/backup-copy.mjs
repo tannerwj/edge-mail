@@ -8,12 +8,13 @@ const { values } = parseArgs({
     source: { type: "string" },
     destination: { type: "string" },
     snapshot: { type: "string" },
+    latest: { type: "boolean" },
     check: { type: "boolean" },
     apply: { type: "boolean" },
     status: { type: "boolean" },
   },
 });
-const { source, destination, snapshot } = values;
+const { source, destination } = values;
 const bucket = /^[A-Za-z0-9_][A-Za-z0-9_-]*:[a-z0-9][a-z0-9.-]+$/;
 assert.ok(
   bucket.test(destination) &&
@@ -97,11 +98,35 @@ function verifyPart(part) {
       "Raw receipt envelope metadata differs",
     );
 }
+function latestDailySnapshot() {
+  const manifests = run([
+    "lsf",
+    path(source, "snapshots"),
+    "--recursive",
+    "--files-only",
+    "--max-depth",
+    "2",
+    "--include",
+    "/*/manifest.json",
+  ]);
+  const dates = manifests.split("\n").flatMap((entry) => {
+    const match = /^(\d{4}-\d{2}-\d{2})\/manifest\.json$/.exec(entry.trim());
+    return match ? [match[1]] : [];
+  });
+  const newest = dates.sort().at(-1);
+  assert.ok(newest, "No completed daily snapshot found");
+  return newest;
+}
+
 function copy() {
   assert.ok(
-    bucket.test(source) && source !== destination && /^[a-zA-Z0-9_-]{1,100}$/.test(snapshot),
-    "Choose distinct source and destination buckets and an existing snapshot ID",
+    bucket.test(source) &&
+      source !== destination &&
+      Boolean(values.snapshot) !== Boolean(values.latest),
+    "Choose distinct source and destination buckets and either --snapshot ID or --latest",
   );
+  const snapshot = values.snapshot ?? latestDailySnapshot();
+  assert.match(snapshot, /^[a-zA-Z0-9_-]{1,100}$/, "Invalid snapshot ID");
   const prefix = "snapshots/" + snapshot + "/",
     key = prefix + "manifest.json";
   const contents = run(["cat", path(source, key)]),

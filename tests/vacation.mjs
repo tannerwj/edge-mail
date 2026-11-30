@@ -15,14 +15,31 @@ export async function checkVacation({ origin, box, start, json, request, wrangle
   assert.equal((await request(rules, save)).status, 403);
   await start("box-owner@example.test");
   const rule = await json(rules, save);
+  const oneDay = 86400000;
+  for (const { phase, dates } of [
+    { phase: "before", dates: { starts_at: new Date(Date.now() + oneDay).toISOString() } },
+    { phase: "after", dates: { ends_at: new Date(Date.now() - oneDay).toISOString() } },
+  ]) {
+    await json(rules, {
+      ...save,
+      document: {
+        ...doc,
+        name: "Vacation " + phase,
+        condition: { ...doc.condition, value: "Vacation " + phase },
+        actions: [{ ...doc.actions[0], ...dates }],
+      },
+    });
+  }
   const fixtures = [
     ["sunday", "person", "pass", ""],
     ["monday", "person", "pass", ""],
     ["list", "listreader", "pass", "List-Id: <library.example.test>"],
     ["auto", "robot", "pass", "Auto-Submitted: auto-generated"],
     ["fail", "unknown", "fail", ""],
+    ["before", "early", "pass", "", "Vacation before"],
+    ["after", "late", "pass", "", "Vacation after"],
   ];
-  for (const [id, user, auth, extra] of fixtures) {
+  for (const [id, user, auth, extra, subject] of fixtures) {
     const from = user + "@patron.test";
     const raw = [
       "Authentication-Results: mx.cloudflare.net; dmarc=" + auth,
@@ -30,7 +47,7 @@ export async function checkVacation({ origin, box, start, json, request, wrangle
       "To: support@mail.test",
       "Reply-To: different@elsewhere.test",
       "Message-ID: <vacation-" + id + "@patron.test>",
-      "Subject: Library desk question",
+      "Subject: " + (subject || "Library desk question"),
       ...(extra ? [extra] : []),
       "",
       "Is the desk open?",

@@ -18,7 +18,6 @@ export function VersionSettings() {
   });
   return (
     <section aria-label="About Edge Mail">
-      <h2>About Edge Mail</h2>
       <p>Version {version}</p>
       <label>
         <input
@@ -48,13 +47,6 @@ export function VersionSettings() {
           )}
         </p>
       )}
-      <a
-        href={upstream + "/issues/new?template=feedback.yml&version=" + encodeURIComponent(version)}
-        target="_blank"
-        rel="noreferrer"
-      >
-        Give project feedback
-      </a>
     </section>
   );
 }

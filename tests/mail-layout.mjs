@@ -6,7 +6,7 @@ export async function checkMailLayout(page, inbox) {
     for (const width of [1150, 851, 650, 390, 320]) {
       await page.setViewportSize({ width, height: 800 });
       const mobile = width <= 650;
-      const toggle = page.getByRole("button", { name: /navigation/ });
+      const toggle = page.locator(".mobile-menu");
       if (mobile) {
         assert.ok(await page.getByRole("button", { name: "Compose", exact: true }).isVisible());
         await toggle.click();
@@ -16,7 +16,7 @@ export async function checkMailLayout(page, inbox) {
           .getByRole("navigation", { name: "Folders" })
           .getByRole("link", { name, exact: true });
         const lines = await folder.evaluate((link) => {
-          const label = [...link.childNodes].find(
+          const label = [...link.querySelector("span").childNodes].find(
             (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
           );
           const range = document.createRange();
@@ -30,7 +30,10 @@ export async function checkMailLayout(page, inbox) {
         "Horizontal overflow at " + width,
       );
       if (mobile) {
-        await toggle.press("Escape");
+        await page.keyboard.press("Escape");
+        await page
+          .getByRole("dialog", { name: "Navigation", exact: true })
+          .waitFor({ state: "hidden" });
         assert.equal(await toggle.getAttribute("aria-expanded"), "false");
         assert.ok(await toggle.evaluate((el) => el === document.activeElement));
       }

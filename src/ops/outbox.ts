@@ -1,4 +1,5 @@
 import { sendDecision } from "../agents/policies";
+import { safeOutgoingFormat } from "../outgoing-format";
 import { formatText } from "../rich-text";
 import { chooseIdentity } from "./identities";
 import { guard, liveWrite } from "../agents/audit";
@@ -35,10 +36,18 @@ export type Item = {
 };
 export const canReopen =
   "(json_type(letter,'$.undo_source') IS NOT NULL OR EXISTS(SELECT 1 FROM drafts d WHERE d.id=json_extract(outbox.letter,'$.restore_draft') AND d.actor=outbox.actor AND d.mailbox_id=outbox.mailbox_id AND d.discarded_until IS NULL))";
+const canReschedule =
+  "state='held' AND attempts=0 AND json_type(letter,'$.scheduledFor')='integer' AND json_extract(letter,'$.agent_grant') IS NULL";
+const scheduleRevision = "COALESCE(json_extract(letter,'$.scheduleRevision'),0)";
+export const scheduleRevisionField =
+  "CASE WHEN " + canReschedule + " THEN " + scheduleRevision + " END AS schedule_revision";
+export const queuedRecipient =
+  "COALESCE(json_extract(letter,'$.to[0]'),json_extract(letter,'$.cc[0]'),'') AS recipient";
 const summary =
   "id,state," +
   canReopen +
-  " AS can_reopen,EXISTS(SELECT 1 FROM agent_reviews ar WHERE ar.id=outbox.id AND ar.state='pending') AS awaiting_approval,error_code,provider,provider_id,due_ms,attempts,created_at,json_extract(letter,'$.scheduledFor') AS scheduled_for,json_extract(letter,'$.subject') AS subject";
+  " AS can_reopen,EXISTS(SELECT 1 FROM agent_reviews ar WHERE ar.id=outbox.id AND ar.state='pending') AS awaiting_approval,error_code,provider,provider_id,due_ms,attempts,created_at,json_extract(letter,'$.scheduledFor') AS scheduled_for,json_extract(letter,'$.subject') AS subject," +
+  scheduleRevisionField;
 const scope = ` FROM outbox WHERE actor=? AND mailbox_id IN (${writable})`;
 function destinations(raw: string, seen: Set<string>) {
   if (!raw.trim()) return [];
@@ -59,7 +68,8 @@ export async function outbox(env: Bindings, p: Principal, box: string, id?: stri
     const order = id
       ? " AND scheduled_for IS NOT NULL AND state IN ('held','deferred') ORDER BY due_ms"
       : " ORDER BY created_at DESC";
-    const rows = await env.DB.prepare(select + order + " LIMIT 100")
+    const lists = "SELECT " + summary + "," + queuedRecipient + scope;
+    const rows = await env.DB.prepare(lists + order + " LIMIT 100")
       .bind(...args)
       .all();
     return { items: rows.results };
@@ -132,8 +142,16 @@ async function prepareSubmission(
   const mode = provider(env),
     reply = address(mailboxAddress).canonical;
   const { from, signature } = await chooseIdentity(env, box, reply, letter.from);
-  if (signature && letter.include_signature !== false) letter.body += "\n\n-- \n" + signature;
-  const formatted = formatText(letter.body, letter.rich === true, letter.files || []);
+  if (letter.pgp) return { mode, reply, from };
+  const suffix = signature && letter.include_signature !== false ? "\n\n-- \n" + signature : "";
+  const format = letter.format && { html: safeOutgoingFormat(letter.format), suffix };
+  const formatted = formatText(
+    letter.body + (format ? "" : suffix),
+    letter.rich === true && !format,
+    letter.files || [],
+    format || undefined,
+  );
+  delete letter.format;
   letter.body = formatted.text;
   letter.html = formatted.html;
   await verifyAttachments(env, box, id, from, reply, letter);
@@ -229,5 +247,54 @@ export async function cancelSend(env: Bindings, p: Principal, box: string, id: s
     .bind(actor, actor, box, id)
     .first();
   if (!row) throw new Problem(409, "Undo has ended or this item is unavailable");
+  return row;
+}
+
+export async function rescheduleSend(
+  env: Bindings,
+  user: Principal,
+  box: string,
+  id: string,
+  data: Record<string, unknown>,
+) {
+  const { expectedRevision, scheduledFor } = data;
+  if (
+    typeof expectedRevision !== "number" ||
+    !Number.isSafeInteger(expectedRevision) ||
+    expectedRevision < 0 ||
+    expectedRevision >= Number.MAX_SAFE_INTEGER
+  )
+    throw new Problem(400, "Refresh Edge Mail before changing this send time.");
+  if (typeof scheduledFor !== "number") throw new Problem(400, "Choose a send time.");
+  const now = Date.now();
+  const due = dispatchTime(now, { scheduledFor });
+  const actor = human(user).id;
+  const eligible = scope + " AND id=? AND " + canReschedule + " AND due_ms>?";
+  const params = [actor, actor, box, id, now];
+  const updated = await env.DB.prepare(
+    "UPDATE outbox SET due_ms=?,letter=json_set(letter,'$.scheduledFor',CAST(? AS INTEGER),'$.scheduleRevision',CAST(? AS INTEGER)) WHERE id IN (SELECT id" +
+      eligible +
+      " AND " +
+      scheduleRevision +
+      "=? AND due_ms<>?) RETURNING id,due_ms",
+  )
+    .bind(due, due, expectedRevision + 1, ...params, expectedRevision, due)
+    .first();
+  // A no-op or a retry of the last change may observe its result without writing again.
+  const row =
+    updated ??
+    (await env.DB.prepare(
+      "SELECT id,due_ms" + eligible + " AND due_ms=? AND " + scheduleRevision + " IN (?,?)",
+    )
+      .bind(...params, due, expectedRevision, expectedRevision + 1)
+      .first());
+  if (!row)
+    throw new Problem(
+      409,
+      "This send has changed or is already due. Reopen Change time to try again.",
+    );
+  await env.OUTBOX_CLOCK.getByName(id)
+    .schedule(id, due)
+    .catch(() => console.warn('{"event":"outbox_alarm_deferred"}'));
   return row;
 }

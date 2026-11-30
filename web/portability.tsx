@@ -5,7 +5,7 @@ import { importArchive, exportArchive } from "./archive-transfer";
 export function Portability({ space }: { space: Workspace }) {
   const boxes = space.mailboxes.filter((b) => b.can_forward);
   const [box, setBox] = useState(boxes[0]?.id || ""),
-    [file, setFile] = useState<File>(),
+    [files, setFiles] = useState<File[]>([]),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState("");
   const client = useQueryClient();
@@ -21,9 +21,8 @@ export function Portability({ space }: { space: Workspace }) {
       setStatus(n + " messages processed…");
     };
     try {
-      if (mode === "import" && file) {
-        await importArchive(box, file, progress);
-        await client.invalidateQueries({ queryKey: ["inbox", box] });
+      if (mode === "import" && files.length) {
+        await importArchive(box, files, progress);
       } else if (mode !== "import") await exportArchive(box, selected.address, mode, progress);
       setStatus(
         (mode === "import" ? "Import complete" : "Export complete") + " · " + count + " messages",
@@ -36,6 +35,10 @@ export function Portability({ space }: { space: Workspace }) {
           " messages processed",
       );
     } finally {
+      if (mode === "import" && count) {
+        void client.invalidateQueries({ queryKey: ["inbox", box] });
+        void client.invalidateQueries({ queryKey: ["unified-inbox"] });
+      }
       setBusy(false);
     }
   }
@@ -55,14 +58,19 @@ export function Portability({ space }: { space: Workspace }) {
           </select>
         </label>
         <label>
-          Import an mbox file
-          <input type="file" onChange={(e) => setFile(e.target.files?.[0])} />
+          Mail archive files
+          <input
+            type="file"
+            multiple
+            onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+          />
         </label>
         <p>
-          Imported mail becomes searchable. Repeating an import skips messages already stored.
-          Historical mail never triggers forwarding or vacation replies.
+          Choose .eml originals or mbox archives, including Gmail Takeout mbox files. Imported mail
+          becomes searchable. Repeating an import skips messages already stored. Historical mail
+          never triggers forwarding or vacation replies.
         </p>
-        <button disabled={!file} onClick={() => void process("import")}>
+        <button disabled={!files.length} onClick={() => void process("import")}>
           Import messages
         </button>
         <button onClick={() => void process("mbox")}>Export mbox</button>

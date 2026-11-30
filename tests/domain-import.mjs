@@ -14,12 +14,14 @@ export async function checkDomainImport({ page, origin, request, json, start, st
   await page.getByLabel("Find a setting").fill("Cloudflare");
   assert.equal(await categories.getByRole("link").count(), 1);
   await page.getByRole("link", { name: /Mailboxes & domains/ }).click();
-  const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
-  await breadcrumb.getByText("Mailboxes & domains", { exact: true }).waitFor();
-  const sectionNav = page.getByRole("navigation", { name: "Settings sections" });
-  await sectionNav.getByRole("link", { name: "Preferences" }).click();
+  const breadcrumb = page.getByRole("navigation", { name: "Settings breadcrumb" });
+  await breadcrumb
+    .getByRole("button", { name: "Switch settings section · Mailboxes & domains" })
+    .press("Enter");
+  await breadcrumb.getByRole("link", { name: "Preferences", exact: true }).click();
   await page.getByLabel("Reading layout").waitFor();
-  await sectionNav.getByRole("link", { name: "Mailboxes & domains" }).click();
+  await breadcrumb.getByRole("button", { name: "Switch settings section · Preferences" }).click();
+  await breadcrumb.getByRole("link", { name: "Mailboxes & domains", exact: true }).click();
   await page.getByText("Import Cloudflare domains", { exact: true }).click();
   await page.getByText("pnpm domains:sync --apply --host 127.0.0.1", { exact: true }).waitFor();
   const zones = [
@@ -115,11 +117,16 @@ export async function checkDomainImport({ page, origin, request, json, start, st
   const about = page.getByRole("region", { name: "About Edge Mail" });
   const updates = about.getByRole("checkbox", { name: "Check for new releases on this device" });
   assert.equal(await updates.isChecked(), false);
-  const link = new URL(
-    await about.getByRole("link", { name: "Give project feedback" }).getAttribute("href"),
-  );
-  assert.equal(link.hostname, "github.com");
-  assert.ok(link.searchParams.get("version"));
+  const launcher = page.getByRole("button", { name: "Feedback", exact: true });
+  assert.equal(await launcher.count(), 1);
+  await launcher.click();
+  const feedback = page.getByRole("dialog", { name: "Feedback" });
+  const link = await feedback
+    .getByRole("link", { name: "Open a public GitHub issue" })
+    .getAttribute("href");
+  assert.equal(new URL(link).hostname, "github.com");
+  assert.ok(new URL(link).searchParams.get("version"));
+  await feedback.getByRole("button", { name: "Close feedback" }).click();
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { status: "update", latest: "v9.1.0" } }),
   );

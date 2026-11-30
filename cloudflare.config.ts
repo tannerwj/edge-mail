@@ -1,8 +1,5 @@
 import { exports as workerExports, bindings, defineConfig, triggers } from "cf/config";
 
-function assistantBinding() {
-  return process.env.EDGE_ENABLE_AI === "yes" ? { AI: bindings.ai() } : {};
-}
 function providerAccess() {
   const names = (process.env.EDGE_PROVIDER_BINDINGS || "").split(",");
   return {
@@ -205,7 +202,6 @@ export default defineConfig(({ mode }) => {
       env: {
         INSTALL_WORKER: bindings.text(name),
         OAUTH_KV: bindings.kv({ id: process.env.EDGE_OAUTH_KV || "0".repeat(32) }),
-        ...assistantBinding(),
         LOADER: bindings.workerLoader(),
         LIVE: bindings.durableObject({ worker: name, exportName: "MailboxLive" }),
         OUTBOX_CLOCK: bindings.durableObject({ worker: name, exportName: "OutboxClock" }),

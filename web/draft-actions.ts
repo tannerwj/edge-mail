@@ -6,7 +6,7 @@ import type { WindowActions } from "./compose-desk";
 import { recipientsReady } from "./recipients";
 
 type Operation = { kind: "discard" } | { kind: "send"; scheduledFor?: number };
-function mentionsAttachment(body: string) {
+export function mentionsAttachment(body: string) {
   const own = body.split(/^[- ]{3,}Forwarded message[- ]*$/im)[0].replace(/^>.*$/gm, "");
   return /\b(attached|attachment[s]?|enclosed|attaching)\b/i.test(own);
 }
@@ -15,7 +15,7 @@ export function useDraftActions(
   draft: Draft,
   editor: ReturnType<typeof useDraftAutosave>,
   controls: WindowActions,
-  uploading: boolean,
+  { uploading, identityReady }: { uploading: boolean; identityReady: boolean },
 ) {
   const [delay, setDelay] = useState(10),
     [submitting, setSubmitting] = useState(false);
@@ -23,7 +23,7 @@ export function useDraftActions(
   const busy = useRef(false);
   const { content, state, setStatus, save } = editor;
   const canSend =
-    !!box.send_from &&
+    identityReady &&
     recipientsReady(content) &&
     !!content.subject.trim() &&
     !!content.body.trim() &&
@@ -72,6 +72,7 @@ export function useDraftActions(
     if (!canSend) return;
     if (
       !confirmed &&
+      !content.pgp &&
       !content.files?.length &&
       mentionsAttachment(content.subject + "\n" + content.body)
     ) {

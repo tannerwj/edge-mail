@@ -1,4 +1,4 @@
-import { Paperclip } from "lucide-react";
+import { X } from "lucide-react";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import * as z from "zod/mini";
 
@@ -131,18 +131,17 @@ export function ComposeFiles({
   return (
     <fieldset ref={fieldset} disabled={busy}>
       <legend>Attachments</legend>
-      <label className="attach-control" title="Choose files or drop them into this draft">
-        <Paperclip size={16} /> Add files
-        <input
-          type="file"
-          multiple
-          onChange={(event) => {
-            const chosen = Array.from(event.currentTarget.files || []);
-            event.currentTarget.value = "";
-            void attach(chosen);
-          }}
-        />
-      </label>
+      <input
+        type="file"
+        hidden
+        aria-label="Add files"
+        multiple
+        onChange={(event) => {
+          const chosen = Array.from(event.currentTarget.files || []);
+          event.currentTarget.value = "";
+          void attach(chosen);
+        }}
+      />
       {files.map((file, index) => (
         <div className="draft-attachment" key={file.id + file.name}>
           <span>
@@ -167,12 +166,12 @@ export function ComposeFiles({
             </label>
           )}
           <button
-            className="quiet"
+            className="icon-button quiet"
             type="button"
             aria-label={"Remove " + file.name}
             onClick={() => update(files.filter((_, i) => i !== index))}
           >
-            Remove
+            <X size={15} />
           </button>
         </div>
       ))}

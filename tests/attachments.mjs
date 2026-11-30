@@ -1,3 +1,4 @@
+import { openBrowseMail } from "./browse-mail.mjs";
 import { setTimeout as sleep } from "node:timers/promises";
 import PostalMime from "postal-mime";
 import assert from "node:assert/strict";
@@ -71,8 +72,16 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
   );
   assert.ok(accepted.ok);
   await start(email);
+  const sourceMessage = "/api/mailboxes/" + box + "/messages?q=subject:%22Attachment%20journey%22";
+  for (let attempt = 0; attempt < 60 && !(await json(sourceMessage)).messages.length; attempt++)
+    await sleep(200);
+  assert.ok(
+    (await json(sourceMessage)).messages.length,
+    "Attachment fixture arrived before browsing files",
+  );
   const page = await browser.newPage();
   try {
+    await libraryPersona(page, browser, origin);
     await page.goto(origin + "/mailboxes/" + box + "/inbox");
     await page.getByRole("link", { name: /Attachment journey/ }).click();
     await page.getByRole("button", { name: "Show formatted message" }).click();
@@ -108,7 +117,6 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     await frame.getByRole("link", { name: "Order" }).click();
     await page.getByRole("link", { name: "https://example.test/orders", exact: true }).waitFor();
     await page.getByRole("button", { name: "Show plain text" }).click();
-    await page.getByText("Attachments · 4", { exact: true }).click();
     await page.getByText("Calendar invitation", { exact: true }).click();
     await page.getByRole("heading", { name: "Pickup window for the order" }).waitFor();
     await page.getByText("Starts 2026-11-30 10:00:00 America/Denver", { exact: true }).waitFor();
@@ -119,10 +127,8 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     const download = await received;
     assert.equal(download.suggestedFilename(), "receipt.txt");
     const id = new URL(page.url()).pathname.split("/").at(-1);
-    await page.getByText("Preview sample.png", { exact: true }).click();
-    const previewLink = page.getByRole("link", { name: "Open sample.png in a new tab" });
     const opened = page.waitForEvent("popup");
-    await previewLink.click();
+    await page.getByRole("button", { name: "Preview sample.png", exact: true }).click();
     const imageTab = await opened;
     await imageTab.locator("img").waitFor();
     assert.equal(await imageTab.locator("img").evaluate((el) => el.naturalWidth), 1);
@@ -177,10 +183,13 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     assert.equal((await fetch(pdf)).status, 404);
     assert.equal((await fetch(formatted)).status, 404);
     assert.equal((await fetch(origin + route)).status, 404);
+    assert.deepEqual((await json("/api/attachments")).files, []);
     await start("owner@example.test");
     await page.goto(origin + "/mailboxes/" + box + "/inbox/messages/" + id);
-    await page.getByText("Attachments · 4", { exact: true }).click();
     await page.getByText("Calendar invitation", { exact: true }).click();
+    const calendarDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Add to calendar (.ics)", exact: true }).click();
+    assert.match((await calendarDownload).suggestedFilename(), /\.ics$/i);
     await page.getByLabel("Your response").selectOption("TENTATIVE");
     await page.getByRole("button", { name: "Review calendar reply" }).click();
     await page.waitForURL("**/drafts/*");
@@ -202,6 +211,11 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     assert.match(calendar, /UID:local/);
     assert.match(calendar, /SEQUENCE:4/);
     assert.match(calendar, /ATTENDEE;PARTSTAT=TENTATIVE:mailto:support@mail.test/i);
+    assert.ok(
+      (await json("/api/attachments")).files.some(
+        (file) => file.id === reply && file.mime === "text/calendar",
+      ),
+    );
     await start(email);
     console.log(
       "PASS · isolated attachment download, exact bytes, cookie-free redemption, tampering and immediate grant revocation",
@@ -209,4 +223,55 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
   } finally {
     await page.close();
   }
+}
+
+async function libraryPersona(page, browser, origin) {
+  await page.goto(origin + "/inboxes/attachments");
+  await checkFileActions(page, false);
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    const phone = await context.newPage();
+    await phone.goto(origin + "/inboxes");
+    await phone.getByRole("button", { name: "Open navigation" }).tap();
+    await openBrowseMail(phone);
+    await phone
+      .getByRole("navigation", { name: "Workspace", exact: true })
+      .getByRole("link", { name: "Attachments", exact: true })
+      .tap();
+    await checkFileActions(phone, true);
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  } finally {
+    await context.close();
+  }
+  console.log(
+    "PASS attachment library · desktop and mobile filenames, metadata, direct image preview and original download",
+  );
+}
+
+async function checkFileActions(page, touch) {
+  const browse = page.getByRole("list", { name: "Files" });
+  const row = browse.getByRole("listitem").filter({ hasText: "sample.png" });
+  await row.getByText("image/png", { exact: false }).waitFor();
+  assert.ok(Number.isFinite(Date.parse(await row.locator("time").getAttribute("datetime"))));
+  const preview = page.waitForEvent("popup");
+  const previewButton = row.getByRole("button", { name: "Preview sample.png" });
+  if (touch) await previewButton.tap();
+  else await previewButton.click();
+  const tab = await preview;
+  await tab.waitForURL("**/preview/*");
+  await tab.waitForFunction(() => document.querySelector("img")?.naturalWidth === 1);
+  await tab.close();
+  const download = page.waitForEvent("download");
+  const file = browse.getByRole("button", { name: "Download receipt.txt", exact: true });
+  if (touch) await file.tap();
+  else await file.click();
+  assert.equal((await download).suggestedFilename(), "receipt.txt");
+  assert.equal(
+    await browse.getByRole("button", { name: "Preview receipt.txt", exact: true }).count(),
+    0,
+  );
 }

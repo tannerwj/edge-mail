@@ -35,7 +35,7 @@ export function AggregateReports({ space }: { space: Workspace }) {
   });
   if (!boxes.length) return null;
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details id="dmarc-reports" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>DMARC aggregate reports</summary>
       <label>
         Reporting mailbox

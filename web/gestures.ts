@@ -18,7 +18,7 @@ export function useMailGestures(refresh: () => void) {
         x: point.clientX,
         y: point.clientY,
         reader: !!node.closest(".reader"),
-        top: window.scrollY <= 0,
+        top: (node.closest(".conversation-scroll")?.scrollTop ?? 0) <= 0,
       };
     },
     onTouchCancel() {

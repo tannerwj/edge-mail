@@ -1,3 +1,4 @@
+import * as z from "zod/mini";
 import { visibleInbox } from "./thread-views";
 import { defaultSender } from "./identities";
 import { ulid } from "ulid";
@@ -5,17 +6,20 @@ import { address, domainName } from "../address";
 import { Problem, requireValue, type Bindings, type Principal } from "../env";
 import { administrator, canManageDomain, human, mailboxAccess } from "./access";
 
+const aliasList = z.array(z.string());
+
 export async function workspace(env: Bindings, p: Principal) {
   const user = human(p);
   const boxes = await env.DB.prepare(
     `SELECT b.id,b.address,b.display_name,b.domain_id,
+      (SELECT json_group_array(a.address) FROM addresses a WHERE a.mailbox_id=b.id AND a.kind='alias') AS aliases,
       (SELECT count(*) FROM messages m LEFT JOIN thread_members t ON t.message_id=m.id AND t.mailbox_id=m.mailbox_id WHERE m.mailbox_id=b.id AND m.folder='inbox' AND m.is_read=0 AND ${visibleInbox}) AS unread,
       (u.role IN ('owner','admin') OR EXISTS(SELECT 1 FROM mailbox_members m WHERE m.user_id=u.id AND m.mailbox_id=b.id AND m.role IN ('editor','owner'))) AS can_edit,
       (u.role IN ('owner','admin') OR EXISTS(SELECT 1 FROM mailbox_members m WHERE m.user_id=u.id AND m.mailbox_id=b.id AND m.role='owner')) AS can_forward
       ${mailboxAccess} ORDER BY b.address`,
   )
     .bind(user.id)
-    .all<{ id: string; address: string; can_edit: number }>();
+    .all<{ id: string; address: string; can_edit: number; aliases: string }>();
   const domains =
     await env.DB.prepare(`SELECT d.id,d.name FROM domains d WHERE ? IN ('admin','owner') OR EXISTS
     (SELECT 1 FROM domain_admins a WHERE a.user_id=? AND a.domain_id=d.id) ORDER BY d.name`)
@@ -31,6 +35,7 @@ export async function workspace(env: Bindings, p: Principal) {
   const capture = env.SEND_MODE === "capture" || env.PROBE_MODE === "capture";
   const mailboxes = boxes.results.map((b) => ({
     ...b,
+    aliases: aliasList.parse(JSON.parse(b.aliases)),
     capture,
     send_from: b.can_edit
       ? capture
@@ -40,7 +45,16 @@ export async function workspace(env: Bindings, p: Principal) {
           : null
       : null,
   }));
-  return { user, mailboxes, domains: domains.results, managed: managed.results };
+  const name = await env.DB.prepare(
+    "SELECT workspace_name FROM instance_policy WHERE id=1",
+  ).first<string>("workspace_name");
+  return {
+    user,
+    mailboxes,
+    domains: domains.results,
+    managed: managed.results,
+    name: name || "Edge Mail",
+  };
 }
 export async function addDomain(env: Bindings, p: Principal, name: unknown) {
   administrator(p);
@@ -156,4 +170,17 @@ export async function grantDomain(env: Bindings, p: Principal, domain: string, e
     .bind(domain, member)
     .run();
   return { role: "domain_admin" };
+}
+
+export async function renameWorkspace(env: Bindings, p: Principal, value: unknown) {
+  const user = human(p);
+  if (user.role !== "owner") throw new Problem(403, "Instance owner required");
+  const name = requireValue(value, 48);
+  const result = await env.DB.prepare(
+    "UPDATE instance_policy SET workspace_name=? WHERE id=1 AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='owner')",
+  )
+    .bind(name, user.id)
+    .run();
+  if (!result.meta.changes) throw new Problem(403, "Instance owner required");
+  return { name };
 }

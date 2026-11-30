@@ -1,9 +1,14 @@
+import { AttachmentLibrary } from "./attachment-library";
+import { MailboxContext } from "./mailbox-context";
+import { FeedbackButton } from "./feedback-button";
+import { feedbackContext } from "./feedback-context";
+import { WorkspaceDialog } from "./workspace-dialog";
+import { MailboxAddresses } from "./mailbox-addresses";
 import { CombinedWork } from "./combined-work";
 import { Sidebar } from "./sidebar";
 import { Inbox } from "./inbox";
 import { Approvals } from "./approvals";
 import { TriageNotice } from "./triage-notice";
-import { DomainSetup } from "./domain-setup";
 import { Status } from "./mail-display";
 import { ChangeNotices } from "./notifications";
 import { Consent } from "./consent";
@@ -18,11 +23,16 @@ import {
   Link,
   Navigate,
   useLocation,
+  useNavigate,
+  type HistoryState,
 } from "@tanstack/react-router";
 import "./style.css";
 import { useLive } from "./live";
 import { guardOffline } from "./offline";
 import { api, type Box, type Session, type Workspace, sessionSchema, spaceSchema } from "./api";
+const ProjectFeedback = React.lazy(() =>
+  import("./project-feedback").then((m) => ({ default: m.ProjectFeedback })),
+);
 const Settings = React.lazy(() => import("./settings").then((m) => ({ default: m.Settings })));
 const Setup = React.lazy(() => import("./settings").then((m) => ({ default: m.Setup })));
 
@@ -30,8 +40,11 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }
 import { Outbox } from "./outbox";
 import { Drafts } from "./drafts";
 import { ComposeDesk } from "./compose-desk";
+import { useComposeSession } from "./compose-session";
+import { X } from "lucide-react";
 import {
   useMailLocation,
+  attachmentRoute,
   destination,
   draftRoute,
   allMessageRoute,
@@ -55,6 +68,20 @@ function workspaceBox(space: Workspace | undefined, background: MailView) {
     ? scope?.find((b) => b.id === background.box)
     : (background.view === "unified" && scope?.find((b) => b.can_edit)) || scope?.[0];
 }
+function workspaceBackground(location: MailView, history: HistoryState): MailView {
+  if (location.draft) return history.composeBehind || { box: location.box, folder: "drafts" };
+  if (location.folder === "addresses") return history.addressesBehind || { box: location.box };
+  if (location.view === "settings" && location.section === "feedback") return { view: "settings" };
+  return location;
+}
+function composeRoute(view: MailView) {
+  return view.draft && view.box ? { id: view.draft, box: view.box } : undefined;
+}
+function addressReturn(view: MailView, box: string) {
+  return view.view === "settings"
+    ? { to: "/settings/$section", params: { section: view.section ?? "mailboxes" } }
+    : destination({ ...view, box: view.box ?? box });
+}
 function Desk({ session }: { session: Session }) {
   const { entry, location, legacySearch } = useMailLocation();
   const q = useQuery({
@@ -63,29 +90,119 @@ function Desk({ session }: { session: Session }) {
     queryFn: () => api("workspace").then((v) => spaceSchema.parse(v)),
   });
   const space = q.data;
-  const behind = useLocation({ select: (l) => l.state.composeBehind });
-  const background = location.draft ? behind || { box: location.box, folder: "drafts" } : location;
+  const history = useLocation({ select: (l) => l.state });
+  const navigate = useNavigate();
+  const [diagnostics, setDiagnostics] = React.useState<string>();
+  const legacyFeedback = location.view === "settings" && location.section === "feedback";
+  const background = workspaceBackground(location, history);
   const box = workspaceBox(space, background);
+  const addressBox =
+    location.folder === "addresses"
+      ? space?.mailboxes.find((item) => item.id === location.box)
+      : undefined;
+  const route = composeRoute(location);
+  const compose = useComposeSession(session.email, route);
   useLive(box?.id);
+  React.useEffect(() => {
+    document.title = space?.name || "Edge Mail";
+  }, [space?.name]);
   if (!space) return <Status error={q.error} />;
   if (entry && location.view === "settings") return <Navigate to="/settings" replace />;
   const selectedBox = location.box || box?.id;
   if ((entry || legacySearch) && selectedBox)
     return <Navigate {...destination({ ...location, box: selectedBox })} replace />;
 
+  const openFeedback = () =>
+    setDiagnostics(
+      feedbackContext(
+        location.draft ? background : location,
+        compose.desk.active ? "Compose" : undefined,
+      ),
+    );
   return (
     <>
-      <MailWorkspace session={session} space={space} box={box} location={background} />
+      <MailWorkspace
+        session={session}
+        space={space}
+        box={box}
+        location={background}
+        composing={!!compose.desk.active}
+        panel={
+          addressBox && (
+            <AddressSidebar
+              box={addressBox}
+              close={() => {
+                void navigate({ ...addressReturn(background, addressBox.id), replace: true }).then(
+                  () =>
+                    document
+                      .querySelector<HTMLElement>(
+                        '.address-link[href$="/' + addressBox.id + '/addresses"]',
+                      )
+                      ?.focus({ preventScroll: true }),
+                );
+              }}
+            />
+          )
+        }
+      />
+      <div className="workspace-feedback">
+        <FeedbackButton open={openFeedback} />
+      </div>
+      {(diagnostics || legacyFeedback) && (
+        <WorkspaceDialog
+          title="Feedback"
+          onClose={() => {
+            setDiagnostics(undefined);
+            if (legacyFeedback) void navigate({ to: "/settings/about", replace: true });
+          }}
+        >
+          <React.Suspense fallback={<p role="status">Opening feedback…</p>}>
+            <ProjectFeedback
+              key={session.email}
+              email={session.email}
+              context={diagnostics || feedbackContext(background)}
+            />
+          </React.Suspense>
+        </WorkspaceDialog>
+      )}
       <TriageNotice />
       <ComposeDesk
         key={session.email}
         user={session.email}
+        compose={compose}
         boxes={space.mailboxes}
-        route={
-          location.draft && location.box ? { id: location.draft, box: location.box } : undefined
-        }
+        route={route}
       />
     </>
+  );
+}
+function focusAddressClose(node: HTMLButtonElement | null) {
+  node?.focus({ preventScroll: true });
+}
+function AddressSidebar({ box, close }: { box: Box; close: () => void }) {
+  return (
+    <aside
+      className="address-sidebar"
+      aria-label="Addresses"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") close();
+      }}
+    >
+      <header>
+        <h2>Addresses</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close addresses"
+          title="Close addresses"
+          onClick={close}
+          ref={focusAddressClose}
+        >
+          <X size={18} />
+        </button>
+      </header>
+      <MailboxAddresses key={box.id} box={box} />
+    </aside>
   );
 }
 function EmptyWorkspace({ space, unavailable }: { space: Workspace; unavailable: boolean }) {
@@ -118,45 +235,37 @@ function MailWorkspace({
   space,
   box,
   location,
+  composing,
+  panel,
 }: {
   session: Session;
   space: Workspace;
   box?: Box;
   location: MailView;
+  composing: boolean;
+  panel?: React.ReactNode;
 }) {
+  const sidebarBox =
+    location.view === "unified" ? workspaceBox(space, { ...location, box: undefined }) : box;
+  const composeBox = location.message && box?.can_edit ? box : sidebarBox;
   return (
-    <div className="app">
+    <div className="app" data-addresses={!!panel} data-composing={composing}>
       <Sidebar
+        composeBox={composeBox}
         space={space}
         session={session}
-        box={
-          location.view === "unified" ? workspaceBox(space, { ...location, box: undefined }) : box
-        }
+        box={sidebarBox}
         view={location}
       />
       <main>
         <ChangeNotices />
+        <WorkspaceNavigation box={box} space={space} view={location} />
         {location.view === "domain-setup" ? (
-          <section className="settings">
-            <h1>Domain setup</h1>
-            <nav aria-label="Breadcrumb" className="crumbs">
-              <Link to="/settings">Settings</Link> /{" "}
-              <Link to="/settings/$section" params={{ section: "mailboxes" }}>
-                Mailboxes &amp; domains
-              </Link>{" "}
-              / <span>Domain setup</span>
-            </nav>
-            {space.domains.some((d) => d.id === location.domain) ? (
-              <DomainSetup
-                key={location.domain}
-                domains={space.domains.filter((d) => d.id === location.domain)}
-                mailboxes={space.managed}
-                expanded
-              />
-            ) : (
-              <p>Domain unavailable.</p>
-            )}
-          </section>
+          <React.Suspense fallback={<p role="status">Opening domain setup…</p>}>
+            <Settings space={space} section="mailboxes" domain={location.domain} />
+          </React.Suspense>
+        ) : location.view === "attachments" ? (
+          <AttachmentLibrary />
         ) : location.view === "approvals" ? (
           <section className="settings">
             <h1>Approvals</h1>
@@ -174,24 +283,43 @@ function MailWorkspace({
           />
         ) : location.view === "settings" ? (
           <React.Suspense fallback={<p role="status">Opening settings…</p>}>
-            <Settings email={session.email} space={space} section={location.section} />
+            <Settings space={space} section={location.section} />
           </React.Suspense>
-        ) : box && (location.folder === "outbox" || location.folder === "scheduled") ? (
-          <Outbox box={box} scheduled={location.folder === "scheduled"} />
-        ) : box && (location.draft || location.folder === "drafts") ? (
-          <Drafts box={box} />
-        ) : box ? (
-          <Inbox
-            key={JSON.stringify([box.id, location.folder, location.q])}
-            space={space}
-            box={box}
-            view={location}
-          />
         ) : (
-          <EmptyWorkspace space={space} unavailable={!!location.box} />
+          <MailboxFolder box={box} space={space} view={location} />
         )}
       </main>
+      {panel}
     </div>
+  );
+}
+function WorkspaceNavigation({
+  box,
+  space,
+  view,
+}: {
+  box?: Box;
+  space: Workspace;
+  view: MailView;
+}) {
+  const mailView = !view.view || view.view === "unified";
+  if (!mailView || !space.mailboxes.length) return null;
+  return (
+    <MailboxContext box={!view.view || view.message ? box : undefined} view={view} space={space} />
+  );
+}
+function MailboxFolder({ box, space, view }: { box?: Box; space: Workspace; view: MailView }) {
+  if (!box) return <EmptyWorkspace space={space} unavailable={!!view.box} />;
+  if (view.folder === "outbox" || view.folder === "scheduled")
+    return <Outbox box={box} scheduled={view.folder === "scheduled"} />;
+  if (view.draft || view.folder === "drafts") return <Drafts box={box} />;
+  return (
+    <Inbox
+      key={JSON.stringify([box.id, view.folder, view.q])}
+      box={box}
+      space={space}
+      view={view}
+    />
   );
 }
 function App() {
@@ -224,6 +352,7 @@ const routes = [
   "/settings",
   "/settings/$section",
   "/inboxes",
+  attachmentRoute,
   "/approvals",
   "/domains/$domain/inbox",
   "/domains/$domain/setup",

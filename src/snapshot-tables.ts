@@ -34,7 +34,7 @@ const withAgents = [
   "triage_undo",
   "agent_code_usage",
 ] as const;
-export const migration = "0036_conversation_claims.sql";
+export const migration = "0042_contact_groups.sql";
 const withScreening = [
   ...withAgents,
   "mailbox_screening",
@@ -68,7 +68,12 @@ const withReports = [...withBudgets, "dmarc_mailboxes", "dmarc_reports"] as cons
 const withAi = [...withReports, "mailbox_ai"] as const;
 const withSearches = [...withAi, "saved_searches"] as const;
 const withQuotas = [...withSearches, "mailbox_quotas"] as const;
-export const tables = [...withQuotas, "conversation_claims"] as const;
+const withClaims = [...withQuotas, "conversation_claims"] as const;
+const withPurposes = [...withClaims, "address_purposes"] as const;
+const withSidebar = [...withPurposes, "sidebar_layouts"] as const;
+const withDraftRequests = [...withSidebar, "draft_requests"] as const;
+const withFormats = [...withDraftRequests, "compose_template_formats"] as const;
+export const tables = [...withFormats, "contact_groups"] as const;
 const inventories: Record<string, readonly (typeof tables)[number][]> = {
   "0007_snapshots.sql": first,
   "0008_instance_keys.sql": withKeys,
@@ -99,6 +104,12 @@ const inventories: Record<string, readonly (typeof tables)[number][]> = {
   "0033_person_erasure.sql": withSearches,
   "0034_inbound_quotas.sql": withQuotas,
   "0035_discarded_drafts.sql": withQuotas,
+  "0036_conversation_claims.sql": withClaims,
+  "0037_address_purposes.sql": withPurposes,
+  "0038_sidebar_layouts.sql": withSidebar,
+  "0039_attachment_listing.sql": withSidebar,
+  "0040_draft_requests.sql": withDraftRequests,
+  "0041_workspace_name.sql": withFormats,
   [migration]: tables,
 };
 export function snapshotTables(version: string) {

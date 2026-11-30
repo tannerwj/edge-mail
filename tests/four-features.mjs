@@ -1,3 +1,4 @@
+import { openBrowseMail } from "./browse-mail.mjs";
 import { strict as assert } from "node:assert";
 import { ulid } from "ulid";
 
@@ -22,6 +23,7 @@ async function swipe(page, row, left) {
   }
 }
 export async function fourFeatures({ page, go, role, boxes, json, request, start, deliver }) {
+  let studioSchedule;
   const [, studio] = boxes,
     prefix = "/mailboxes/" + studio.id,
     api = "/api" + prefix;
@@ -43,6 +45,7 @@ export async function fourFeatures({ page, go, role, boxes, json, request, start
         });
     await create("Private note " + box.name);
     const scheduled = await create("Later " + box.name);
+    if (box.id === studio.id) studioSchedule = scheduled.id;
     await json(path + "/outbox/" + scheduled.id, {
       action: "send",
       revision: scheduled.revision,
@@ -51,6 +54,7 @@ export async function fourFeatures({ page, go, role, boxes, json, request, start
     });
   }
   await go("/inboxes");
+  await openBrowseMail(page);
   await role("link", "All drafts").click();
   for (const box of boxes)
     await page
@@ -64,13 +68,40 @@ export async function fourFeatures({ page, go, role, boxes, json, request, start
   await page.waitForURL("**/inboxes/drafts");
   await role("link", "All scheduled").click();
   await page.locator(".queue-row").filter({ hasText: "Later Household orders" }).waitFor();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const filter = page.getByRole("searchbox", { name: "Filter this list" });
+  await filter.fill(studio.address);
   await page
     .locator(".queue-row")
-    .filter({ hasText: "Later Studio support" })
-    .getByRole("button", { name: "Cancel scheduled send" })
-    .click();
+    .filter({ hasText: "Later Household orders" })
+    .waitFor({ state: "hidden" });
+  const row = page.locator(".queue-row").filter({ hasText: "Later Studio support" });
+  await row.getByRole("button", { name: "Change time", exact: true }).click();
+  const picker = role("dialog", "Change send time");
+  await picker.getByRole("button", { name: /Next week/ }).click();
+  const due = await picker
+    .getByLabel("Send at (local time)")
+    .evaluate((input) => new Date(input.value).getTime());
+  const rescheduled = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/outbox/" + studioSchedule) &&
+      response.request().method() === "POST",
+  );
+  await picker.getByRole("button", { name: "Save time", exact: true }).click();
+  assert.ok((await rescheduled).ok());
+  await picker.waitFor({ state: "hidden" });
+  assert.equal((await json(api + "/outbox/" + studioSchedule)).due_ms, due);
+  await page.waitForURL("**/inboxes/scheduled");
+  await row.getByRole("button", { name: "Cancel & edit", exact: true }).click();
   assert.equal(await dialog.getByLabel("From address").inputValue(), studio.address);
+  assert.equal(
+    await dialog.getByLabel("Message", { exact: true }).inputValue(),
+    "Fictional pickup note",
+  );
   await dialog.getByRole("button", { name: "Discard draft" }).click();
+  await page.waitForURL("**/inboxes/scheduled");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openBrowseMail(page);
   await role("link", "All sent").click();
   const sent = page
     .getByRole("list", { name: "Conversations" })

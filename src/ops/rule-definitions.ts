@@ -5,7 +5,7 @@ import { Problem, type Bindings, type Principal } from "../env";
 import { administrator, canManageDomain, human, mailboxAccess, writable } from "./access";
 
 const text = z.string().check(z.minLength(1), z.maxLength(80), z.regex(/^[^\p{Cc}]+$/u));
-const action = z.union([
+const actionSchema = z.union([
   z.strictObject({
     kind: z.enum(["webhook", "agent_notify", "notify"]),
     target: z.string().check(z.regex(/^[0-9A-HJKMNP-TV-Z]{26}$/)),
@@ -14,6 +14,8 @@ const action = z.union([
     kind: z.literal("auto_reply"),
     text: z.string().check(z.minLength(1), z.maxLength(4000)),
     days: z.number().check(z.int(), z.minimum(1), z.maximum(30)),
+    starts_at: z.optional(z.iso.datetime()),
+    ends_at: z.optional(z.iso.datetime()),
   }),
   z.strictObject({
     kind: z.literal("forward"),
@@ -21,7 +23,9 @@ const action = z.union([
     reply_through: z.optional(z.boolean()),
     destination: z.string().check(z.regex(/^[0-9A-HJKMNP-TV-Z]{26}$/)),
   }),
-  z.strictObject({ kind: z.enum(["archive", "spam", "trash", "skip_inbox", "star", "mark_read"]) }),
+  z.strictObject({
+    kind: z.enum(["archive", "spam", "trash", "skip_inbox", "star", "mark_read", "never_spam"]),
+  }),
   z.strictObject({
     kind: z.literal("snooze"),
     minutes: z.number().check(z.int(), z.minimum(1), z.maximum(525600)),
@@ -34,7 +38,7 @@ const doc = z.strictObject({
   stop: z.boolean(),
   order: z.number().check(z.int(), z.minimum(0), z.maximum(9999)),
   condition: z.unknown(),
-  actions: z.array(action).check(z.minLength(1), z.maxLength(8)),
+  actions: z.array(actionSchema).check(z.minLength(1), z.maxLength(8)),
 });
 export type Definition = z.infer<typeof doc>;
 export type Rule = {
@@ -54,6 +58,14 @@ export function definition(input: unknown) {
   } catch (e) {
     throw new Problem(400, e instanceof Error ? e.message : "Invalid condition");
   }
+  for (const action of data.data.actions)
+    if (
+      action.kind === "auto_reply" &&
+      action.starts_at &&
+      action.ends_at &&
+      Date.parse(action.starts_at) >= Date.parse(action.ends_at)
+    )
+      throw new Problem(400, "End the vacation reply after it starts");
   return data.data;
 }
 export const latest =

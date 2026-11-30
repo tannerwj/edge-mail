@@ -41,7 +41,8 @@ try {
   const src = "fixture:source-test",
     dst = "fixture:backup-test";
   for (const bucket of [src, dst]) r(["mkdir", bucket]);
-  const prefix = "snapshots/fixture/";
+  const day = "2026-11-25";
+  const prefix = "snapshots/" + day + "/";
   const contents = JSON.stringify({ table: "labels", rows: [] });
   const part = {
     key: prefix + "labels/0.json",
@@ -57,7 +58,7 @@ try {
     count: 1,
   };
   const manifest = {
-    id: "fixture",
+    id: day,
     format: 1,
     at: new Date(0).toISOString(),
     bookmark: "fixture-bookmark",
@@ -82,6 +83,7 @@ try {
   );
   put("sent/box/private.envelope.json", JSON.stringify({ bcc: ["archive@example.invalid"] }));
   put("deletions/messages/box/1.json", "{}");
+  put("snapshots/2026-11-26/labels/0.json", contents);
   const cmd = (mode) =>
     run(process.execPath, [
       "scripts/backup-copy.mjs",
@@ -90,8 +92,7 @@ try {
       src,
       "--destination",
       dst,
-      "--snapshot",
-      "fixture",
+      "--latest",
     ]);
   assert.equal(
     JSON.parse(r(["lsjson", src + "/raw/box/original.eml", "--stat", "--metadata"])).Metadata
@@ -118,7 +119,7 @@ try {
   cmd("--apply");
   assert.equal(r(["cat", dst + "/person-erasures/v1/user.json"]), "{}");
   assert.equal(r(["cat", dst + "/deletions/messages/box/1.json"]), "{}");
-  assert.equal(JSON.parse(cmd("--status")).snapshot, "fixture");
+  assert.equal(JSON.parse(cmd("--status")).snapshot, day);
   // A corrupt part must never advertise another complete recovery point.
   const broken = {
     ...manifest,
@@ -139,7 +140,7 @@ try {
       "broken",
     ]),
   );
-  assert.equal(JSON.parse(cmd("--status")).snapshot, "fixture");
+  assert.equal(JSON.parse(cmd("--status")).snapshot, day);
   assert.equal(r(["lsf", dst + "/snapshots/broken"]).includes("manifest.json"), false);
   console.log(
     "PASS · copied receipt metadata, private Sent envelope, checksummed snapshot and late deletion records across S3 buckets; a corrupt recovery point stayed unpublished",

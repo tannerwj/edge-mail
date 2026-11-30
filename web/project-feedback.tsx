@@ -16,6 +16,7 @@ const entryFormat = z.object({
   id: z.uuid(),
   report: reportFormat,
   sent: z.boolean(),
+  created: z.optional(z.number()),
   result: z.optional(replyFormat),
 });
 type Entry = z.infer<typeof entryFormat>;
@@ -25,12 +26,12 @@ function readHistory(prefix: string): Entry[] {
   try {
     return Object.keys(localStorage)
       .filter((k) => k.startsWith(prefix))
-      .sort()
       .reverse()
       .flatMap((k) => {
         const item = entryFormat.safeParse(JSON.parse(localStorage.getItem(k) || "null"));
         return item.success ? [item.data] : [];
-      });
+      })
+      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
   } catch {
     return [];
   }
@@ -64,17 +65,30 @@ function Review({ report }: { report: Report }) {
   );
 }
 
-function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy: boolean }) {
+function FeedbackForm({
+  onSend,
+  busy,
+  context,
+}: {
+  onSend: (report: Report) => void;
+  busy: boolean;
+  context: string;
+}) {
   const [details, setDetails] = useState("");
   const [summary, setSummary] = useState("");
   const [kind, setKind] = useState<Report["kind"]>("bug");
   const [area, setArea] = useState<Report["tool_name"]>("");
   const [preview, setPreview] = useState(false);
+  const [includeContext, setIncludeContext] = useState(true);
+  const detailLimit = 2000 - context.length - 2;
+  const reportDetails = [details.trim(), includeContext ? context : ""]
+    .filter(Boolean)
+    .join("\n\n");
   const report = {
     kind,
     tool_name: area,
     summary: summary.trim(),
-    ...(details.trim() ? { details: details.trim() } : {}),
+    ...(reportDetails ? { details: reportDetails } : {}),
     server_version: version,
   };
   return (
@@ -93,7 +107,6 @@ function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy
         <Review report={report} />
       ) : (
         <>
-          <h2>Send private feedback</h2>
           <div className="feedback-fields">
             <label>
               Category
@@ -121,7 +134,7 @@ function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy
             <textarea
               required
               maxLength={200}
-              rows={3}
+              rows={2}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               aria-describedby="feedback-hint"
@@ -131,7 +144,7 @@ function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy
             Reproduction details (optional)
             <textarea
               rows={4}
-              maxLength={2000}
+              maxLength={detailLimit}
               value={details}
               onChange={(e) => setDetails(e.target.value)}
               aria-describedby="feedback-hint"
@@ -140,8 +153,16 @@ function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy
           </label>
           <small id="feedback-hint">
             Leave out email addresses, message contents and secrets. Summary {summary.length}/200 ·
-            Details {details.length}/2000
+            Details {details.length}/{detailLimit}
           </small>
+          <label className="feedback-context-toggle">
+            <input
+              type="checkbox"
+              checked={includeContext}
+              onChange={(e) => setIncludeContext(e.target.checked)}
+            />
+            Include current screen and recent error status
+          </label>
         </>
       )}
       <div className="feedback-actions">
@@ -158,7 +179,7 @@ function FeedbackForm({ onSend, busy }: { onSend: (report: Report) => void; busy
   );
 }
 
-export function ProjectFeedback({ email }: { email: string }) {
+export function ProjectFeedback({ email, context }: { email: string; context: string }) {
   const prefix = "edge-mail-feedback/" + encodeURIComponent(email) + "/";
   const [entries, setEntries] = useState(() => readHistory(prefix));
   const [busy, setBusy] = useState(false);
@@ -203,8 +224,9 @@ export function ProjectFeedback({ email }: { email: string }) {
     <div className="project-feedback">
       <FeedbackForm
         busy={busy}
+        context={context}
         onSend={(report) => {
-          const item = { id: crypto.randomUUID(), report, sent: false };
+          const item = { id: crypto.randomUUID(), report, sent: false, created: Date.now() };
           save(item);
           void contact(item);
         }}
@@ -215,12 +237,8 @@ export function ProjectFeedback({ email }: { email: string }) {
           Browser storage is unavailable. Keep this page open to check for a reply.
         </p>
       )}
-      <section aria-label="Your reports">
-        <h2>Your reports</h2>
-        <p>
-          Receipts are saved in this browser. Removing one also removes your way to check for a
-          reply.
-        </p>
+      <details className="feedback-history">
+        <summary>Your reports ({entries.length})</summary>
         {!entries.length && <p>No reports on this device yet.</p>}
         {entries.map((item) => (
           <article key={item.id}>
@@ -245,7 +263,7 @@ export function ProjectFeedback({ email }: { email: string }) {
             </div>
           </article>
         ))}
-      </section>
+      </details>
       <a
         href={
           "https://github.com/tannerwj/edge-mail/issues/new?template=feedback.yml&version=" +

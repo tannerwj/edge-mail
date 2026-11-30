@@ -5,12 +5,17 @@ import { chainSql } from "./grants";
 import { writesOn } from "../ops/budgets";
 import { changed } from "../live";
 
-export const liveWrite =
-  chainSql +
-  ` SELECT 1 WHERE ${writesOn} AND EXISTS(SELECT 1 FROM ancestors WHERE parent IS NULL) AND NOT EXISTS(
+function liveScope(scopes: string) {
+  return (
+    chainSql +
+    ` SELECT 1 WHERE ${writesOn} AND EXISTS(SELECT 1 FROM ancestors WHERE parent IS NULL) AND NOT EXISTS(
  SELECT 1 FROM ancestors a WHERE revoked IS NOT NULL OR expires<=? OR actor!=? OR audience!=?
- OR NOT EXISTS(SELECT 1 FROM json_each(scopes) WHERE value IN ('admin','mail.write'))
- OR (boxes IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(boxes) WHERE value=?)))`;
+ OR NOT EXISTS(SELECT 1 FROM json_each(scopes) WHERE value IN (${scopes}))
+ OR (boxes IS NOT NULL AND NOT EXISTS(SELECT 1 FROM json_each(boxes) WHERE value=?)))`
+  );
+}
+export const liveWrite = liveScope("'admin','mail.write'");
+export const liveDraftWrite = liveScope("'admin','mail.write','mail.draft'");
 export function guard(c: Credential, box: string) {
   return [c.grant, Date.now(), c.user.id, c.audience, box];
 }

@@ -2,6 +2,21 @@ import { Link } from "@tanstack/react-router";
 import { NewDraft } from "./drafts";
 import type { Workspace } from "./api";
 const targets = [
+  { section: "mailboxes", id: "add-mailbox", title: "Add mailbox", words: "create inbox" },
+  { section: "mailboxes", id: "add-mailbox-alias", title: "Add alias", words: "receiving address" },
+  {
+    section: "mailboxes",
+    id: "manual-domain",
+    title: "Add domain manually",
+    words: "create domain",
+  },
+  { section: "personal", id: "workspace-name", title: "Workspace name", words: "brand Edge Mail" },
+  {
+    section: "operations",
+    id: "dmarc-reports",
+    title: "DMARC aggregate reports",
+    words: "dns rua alignment deliverability reporting",
+  },
   {
     section: "personal",
     id: "color-scheme",
@@ -45,14 +60,23 @@ const targets = [
     words: "single key commands",
   },
 ];
+function canFindMailboxSetup(id: string, space: Workspace) {
+  if (id === "manual-domain") return space.user.role !== "member";
+  if (id === "add-mailbox") return space.domains.length > 0;
+  if (id === "add-mailbox-alias") return space.domains.length > 0 && space.managed.length > 0;
+  return true;
+}
 export function settingMatches(needle: string, space: Workspace) {
   const editable = space.mailboxes.some((b) => b.can_edit),
     managed = space.mailboxes.some((b) => b.can_forward);
   return needle
     ? targets.filter(
         (t) =>
+          canFindMailboxSetup(t.id, space) &&
           (t.id !== "vacation-reply" || editable) &&
+          (t.id !== "workspace-name" || space.user.role === "owner") &&
           (t.id !== "sending-signatures" || managed) &&
+          (t.id !== "dmarc-reports" || managed) &&
           (t.title + " " + t.words).toLowerCase().includes(needle),
       )
     : [];
@@ -82,7 +106,7 @@ export function SettingMatches({
       ))}
       {library && box && (
         <div>
-          Templates and contacts are in the composer. <NewDraft box={box} title="Open composer" />
+          <NewDraft box={box} title="Open templates and contacts in Compose" />
         </div>
       )}
     </nav>

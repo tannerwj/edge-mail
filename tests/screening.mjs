@@ -48,6 +48,70 @@ export async function checkScreening({ page, origin, start, box, json, request, 
   await json(feedback, { spam: false });
   assert.deepEqual(counts(), { spam: 0, ham: 1 });
   assert.equal(row().folder, "inbox");
+  await page.goto(origin + "/mailboxes/" + box + "/inbox/messages/" + row().id);
+  await page.getByRole("button", { name: "Message actions", exact: true }).click();
+  await page.getByRole("button", { name: "Block sender", exact: true }).click();
+  await page.getByRole("button", { name: "Unblock sender", exact: true }).waitFor();
+  assert.ok(
+    (await json(screen)).list.some(
+      (entry) => entry.pattern === sender && entry.disposition === "block",
+    ),
+  );
+  await page.getByRole("button", { name: "Unblock sender", exact: true }).click();
+  await page.getByRole("button", { name: "Block sender", exact: true }).waitFor();
+
+  const allowed = "dispatch@trusted.test";
+  await json("/api/mailboxes/" + box + "/rules", {
+    scope: "mailbox",
+    revision: 0,
+    document: {
+      name: "Trusted dispatches",
+      enabled: true,
+      order: 0,
+      stop: false,
+      condition: { field: "from", op: "equals", value: allowed },
+      actions: [{ kind: "never_spam" }, { kind: "label", value: "Trusted dispatch" }],
+    },
+  });
+  for (const auth of ["pass", "fail"]) {
+    const wire = "<filing-" + auth + "@trusted.test>";
+    assert.ok(
+      (
+        await fetch(
+          origin +
+            "/cdn-cgi/local/email?" +
+            new URLSearchParams({ from: allowed, to: "support@mail.test" }),
+          {
+            method: "POST",
+            body: [
+              "Authentication-Results: mx.cloudflare.net; dmarc=" + auth,
+              "From: " + allowed,
+              "To: support@mail.test",
+              "Subject: Dispatch information",
+              "Message-ID: " + wire,
+              "",
+              "Fictional stock notice",
+            ].join("\r\n"),
+          },
+        )
+      ).ok,
+    );
+    let result;
+    for (let i = 0; i < 30 && !result; i++) {
+      result = sql(
+        "SELECT m.folder,a.reason FROM messages m JOIN mail_assessment a ON a.message_id=m.id WHERE m.wire_id='" +
+          wire +
+          "'",
+      )[0];
+      if (!result) await sleep(150);
+    }
+    assert.deepEqual(
+      result,
+      auth === "pass"
+        ? { folder: "inbox", reason: "Allowed by mail rule" }
+        : { folder: "spam", reason: "DMARC failed" },
+    );
+  }
   await json(screen, {
     action: "settings",
     screen_unknown: false,

@@ -3,7 +3,7 @@ export type MailView = {
   draft?: string;
   box?: string;
   message?: string;
-  view?: "settings" | "unified" | "domain-setup" | "approvals";
+  view?: "settings" | "unified" | "domain-setup" | "approvals" | "attachments";
   domain?: string;
   section?: string;
   folder?: string;
@@ -13,9 +13,12 @@ export type MailView = {
 declare module "@tanstack/react-router" {
   interface HistoryState {
     composeBehind?: MailView;
+    addressesBehind?: MailView;
     composeShortcut?: string;
+    returnToAttachments?: boolean;
   }
 }
+export const attachmentRoute = "/inboxes/attachments";
 export const workFolders = ["drafts", "scheduled", "sent"] as const;
 export const sentRoutes = ["/inboxes/sent", "/inboxes/sent/$box/messages/$message"] as const;
 export const allMessageRoute = "/inboxes/$box/messages/$message";
@@ -92,11 +95,13 @@ export function useMailLocation() {
             ? "domain-setup"
             : pathname === "/approvals"
               ? "approvals"
-              : pathname === "/settings" || pathname.startsWith("/settings/")
-                ? "settings"
-                : pathname.startsWith("/inboxes") || pathname.startsWith("/domains/")
-                  ? "unified"
-                  : undefined,
+              : pathname === attachmentRoute
+                ? "attachments"
+                : pathname === "/settings" || pathname.startsWith("/settings/")
+                  ? "settings"
+                  : pathname.startsWith("/inboxes") || pathname.startsWith("/domains/")
+                    ? "unified"
+                    : undefined,
       };
   return { entry, location, legacySearch: !entry && !!params.box && !params.term && !!search.q };
 }

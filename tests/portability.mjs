@@ -36,7 +36,7 @@ export async function checkPortability({ page, origin, start, json, request, sql
   await page.getByText("Import and export mail", { exact: true }).click();
   await page.getByLabel("Archive mailbox").selectOption(box);
   await page
-    .getByLabel("Import an mbox file")
+    .getByLabel("Mail archive files")
     .setInputFiles({ name: "Inbox.mbox", mimeType: "application/mbox", buffer: bytes });
   for (let i = 0; i < 2; i++) {
     await page.getByRole("button", { name: "Import messages" }).click();
@@ -80,6 +80,25 @@ export async function checkPortability({ page, origin, start, json, request, sql
   );
   const records = await Array.fromAsync(archiveEntries(new Blob([await download("Export mbox")])));
   assert.deepEqual((await Promise.all(records.map((r) => r.body.text()))).sort(), originals);
+  const batch = [wire(3), wire(4)];
+  await page.getByLabel("Mail archive files").setInputFiles(
+    batch.map((body, index) => ({
+      name: "historic-" + index + ".eml",
+      mimeType: "message/rfc822",
+      buffer: Buffer.from(body),
+    })),
+  );
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "Import messages" }).click();
+    await page.getByText("Import complete · 2 messages", { exact: true }).waitFor();
+  }
+  const imported = (await json(path + "/messages?q=subject%3AHistoric")).messages;
+  assert.equal(imported.length, 4);
+  const eml = imported.find((message) => message.subject === "Historic parcel 3");
+  assert.equal(eml.received_at, "2020-05-07T12:00:00.000Z");
+  assert.deepEqual((await json(path + "/messages/" + eml.id)).labels, []);
+  const raw = await request(path + "/archive/" + eml.id);
+  assert.equal(await raw.text(), wire(3));
   await archiveCapacity({ page, origin, json, sql });
   await start("reader@example.test");
   assert.equal((await request(path + "/archive")).status, 403);

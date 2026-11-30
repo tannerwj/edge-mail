@@ -36,7 +36,7 @@ export async function archiveCapacity({ page, origin, json, sql }) {
     await page.goto(origin + "/settings/data");
     await page.getByText("Import and export mail", { exact: true }).click();
     await page.getByLabel("Archive mailbox").selectOption(id);
-    await page.getByLabel("Import an mbox file").setInputFiles(file);
+    await page.getByLabel("Mail archive files").setInputFiles(file);
     const start = Date.now();
     await page.getByRole("button", { name: "Import messages" }).click();
     await page

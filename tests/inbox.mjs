@@ -1,6 +1,6 @@
 import { checkInboundQuota } from "./inbound-quota.mjs";
 import { checkPersonErasure } from "./person-erasure.mjs";
-import { checkAssistance } from "./assistance.mjs";
+import { checkExternalDrafts } from "./external-drafts.mjs";
 import { checkReports } from "./report-dashboard.mjs";
 import { checkOperatingLimits } from "./operating-limits.mjs";
 import { checkDisposable } from "./disposable.mjs";
@@ -248,7 +248,7 @@ try {
   await checkDisposable({ start, page, origin, box, json, request, sql });
   await checkInvitations({ origin, start, page, json, request, box, sql });
   await checkGrantLimits({ page, origin, start, box, json, request, sql });
-  await checkAssistance({ start, request, json, page, box, origin, privateBox, detail, sql });
+  await checkExternalDrafts({ start, request, json, page, box, origin, privateBox, sql });
   await checkReports({ start, json, request, page, origin, box });
   await checkOperatingLimits({ page, origin, start, box, json, request, sql });
   await checkHookForm({ page, start, origin, box });

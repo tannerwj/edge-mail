@@ -17,8 +17,6 @@ const { values } = parseArgs({
   options: {
     check: { type: "boolean" },
     apply: { type: "boolean" },
-    ai: { type: "boolean" },
-    "disable-ai": { type: "boolean" },
     host: { type: "string" },
     owner: { type: "string" },
     sender: { type: "string" },
@@ -29,7 +27,6 @@ const { values } = parseArgs({
   },
 });
 assert.ok(Boolean(values.check) !== Boolean(values.apply), "Choose --check or --apply");
-assert.ok(!(values.ai && values["disable-ai"]), "Choose one Workers AI setting");
 const host = domainToASCII(values.host || "").toLowerCase();
 assert.ok(
   !host.startsWith("mta-sts.") &&
@@ -202,10 +199,6 @@ const providerInputs = Object.fromEntries(providerSecrets.map((key) => [key, pro
 const env = {
   ...process.env,
   ...providerBindings(bindings, providerInputs),
-  EDGE_ENABLE_AI:
-    !values["disable-ai"] && (values.ai || bindings.some((b) => b.name === "AI" && b.type === "ai"))
-      ? "yes"
-      : "no",
   EDGE_INSTANCE_NAME: name,
   EDGE_OAUTH_KV: oauthNamespace(name, false, managed),
   EDGE_MAIL_ACCOUNT: account,

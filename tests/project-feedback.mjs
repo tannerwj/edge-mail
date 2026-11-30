@@ -65,7 +65,14 @@ export async function feedbackJourney(page) {
           : { status: "planned", reply: "Thanks for the suggestion.", issue: "" },
     });
   });
-  await page.getByRole("link", { name: "Feedback", exact: true }).click();
+  const here = page.url();
+  const feedback = page.getByRole("dialog", { name: "Feedback", exact: true });
+  const open = () => page.getByRole("button", { name: "Feedback", exact: true }).click();
+  await open();
+  assert.equal(page.url(), here);
+  await feedback
+    .getByRole("checkbox", { name: "Include current screen and recent error status" })
+    .uncheck();
   await page.getByRole("combobox", { name: "Category", exact: true }).selectOption("idea");
   await page.getByRole("combobox", { name: "Area (optional)", exact: true }).selectOption("Inbox");
   await page.getByLabel("Summary", { exact: true }).fill(report.summary);
@@ -79,6 +86,8 @@ export async function feedbackJourney(page) {
   await page.getByRole("button", { name: "Send privately" }).click();
   await page.getByText("Try again later.", { exact: true }).waitFor();
   await page.reload();
+  await open();
+  await feedback.getByText("Your reports (1)", { exact: true }).click();
   await page.getByRole("button", { name: "Retry send" }).click();
   await page.getByText(/Feedback sent\./).waitFor();
   assert.deepEqual(requests[0], requests[1]);
@@ -90,5 +99,28 @@ export async function feedbackJourney(page) {
   await page.getByText("Thanks for the suggestion.").waitFor();
   await page.getByRole("button", { name: "Remove receipt" }).click();
   await page.getByText("No reports on this device yet.").waitFor();
+  await page.keyboard.press("Escape");
+  await feedback.waitFor({ state: "hidden" });
+  assert.equal(page.url(), here);
+  const query = "**/api/inbox?*";
+  await page.route(query, (route) =>
+    route.fulfill({ status: 503, json: { error: "Raw error for private@example.test" } }),
+  );
+  await page.goto(new URL("/inboxes/search/~private%40example.test", here).href);
+  await page.getByText("Raw error for private@example.test", { exact: true }).waitFor();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 740 });
+  await open();
+  await feedback.getByLabel("Summary", { exact: true }).fill("Search failed");
+  await feedback.getByRole("button", { name: "Review feedback" }).click();
+  const preview = feedback.getByRole("region", { name: "Feedback preview" });
+  await preview.getByText(/Page: Search results/).waitFor();
+  await preview.getByText(/Recent request error: HTTP 503/).waitFor();
+  assert.equal((await preview.innerText()).includes("private@example.test"), false);
+  assert.equal(requests.length, 3);
+  await page.keyboard.press("Escape");
+  await feedback.waitFor({ state: "hidden" });
+  await page.unroute(query);
+  if (viewport) await page.setViewportSize(viewport);
   await page.unroute("**/api/project-feedback");
 }

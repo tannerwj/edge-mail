@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import * as z from "zod/mini";
 import { api } from "./api";
 const result = z.object({
@@ -25,15 +24,12 @@ const result = z.object({
 });
 const actions = z.array(z.object({ kind: z.string() }));
 export function RuleExplanation({ box, id }: { box: string; id: string }) {
-  const [open, setOpen] = useState(false);
   const q = useQuery({
     queryKey: ["explain", box, id],
-    enabled: open,
     queryFn: async () => result.parse(await api("mailboxes/" + box + "/explain/" + id)),
   });
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Why is this here?</summary>
+    <div className="message-inspector">
       {q.error && <p role="alert">{q.error.message}</p>}
       {q.isLoading && <p role="status">Reading delivery history…</p>}
       {q.data && (
@@ -67,6 +63,6 @@ export function RuleExplanation({ box, id }: { box: string; id: string }) {
           )}
         </>
       )}
-    </details>
+    </div>
   );
 }

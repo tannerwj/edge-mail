@@ -4,7 +4,12 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { Box } from "./api";
 import { DraftDialog } from "./drafts";
 import { destination } from "./navigation";
-import { useComposeSession, type DraftRef, type DraftWindow, type Point } from "./compose-session";
+import {
+  type useComposeSession,
+  type DraftRef,
+  type DraftWindow,
+  type Point,
+} from "./compose-session";
 
 export type WindowActions = {
   mailboxes: Box[];
@@ -23,12 +28,14 @@ export function ComposeDesk({
   boxes,
   route,
   user,
+  compose,
 }: {
   boxes: Box[];
   route?: DraftRef;
   user: string;
+  compose: ReturnType<typeof useComposeSession>;
 }) {
-  const { desk, change, activate, remove } = useComposeSession(user, route);
+  const { desk, change, activate, remove } = compose;
   const router = useRouter(),
     client = useQueryClient();
   const feedback = useComposeFeedback(user);

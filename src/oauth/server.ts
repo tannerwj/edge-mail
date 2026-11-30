@@ -1,7 +1,6 @@
 import { OAuthError, OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
-import { resolveGrant } from "../agents/grants";
+import { agentScopes, resolveGrant } from "../agents/grants";
 import type { Bindings } from "../env";
-export const scopeNames = ["mail.read", "mail.write", "admin"];
 export function authorizationServer(env: Bindings, origin: string) {
   return new OAuthAuthorizationServer<Bindings>({
     issuer: origin,
@@ -10,7 +9,7 @@ export function authorizationServer(env: Bindings, origin: string) {
     clientRegistrationEndpoint: "/oauth/register",
     resources: [origin + "/mcp"],
     defaultResource: origin + "/mcp",
-    scopesSupported: scopeNames,
+    scopesSupported: [...agentScopes],
     accessTokenTTL: 900,
     refreshTokenTTL: 90 * 86400,
     clientRegistrationTTL: 30 * 86400,

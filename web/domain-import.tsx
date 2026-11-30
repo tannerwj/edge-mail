@@ -57,10 +57,7 @@ function DomainPicker() {
   const shown = query.data.zones.filter((zone) => zone.name.includes(filter.trim().toLowerCase()));
   return (
     <>
-      <p>
-        Choose domains to add to this instance. Mail delivery stays with its current provider until
-        you configure routing.
-      </p>
+      <p>Importing a domain leaves its mail routing in place.</p>
       <label>
         Find a domain
         <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />

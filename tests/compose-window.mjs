@@ -1,3 +1,4 @@
+import { openBrowseMail } from "./browse-mail.mjs";
 import assert from "node:assert/strict";
 
 export async function checkComposeWindow(page, origin, box) {
@@ -39,6 +40,7 @@ export async function checkComposeWindow(page, origin, box) {
     const pinned = await dialog.boundingBox();
     assert.equal(Math.round(pinned.y + pinned.height), 850);
     assert.equal(await dialog.evaluate((el) => el.matches(":modal")), false);
+    await openBrowseMail(page);
     await page.getByRole("link", { name: "All inboxes", exact: true }).click();
     await page.getByRole("list", { name: "Conversations" }).getByRole("link").first().click();
     await page.locator("article .body").waitFor();
@@ -79,7 +81,13 @@ export async function checkComposeWindow(page, origin, box) {
       "Keep these notes while I read.",
     );
     await dialog.getByRole("button", { name: "Expand compose" }).click();
-    assert.ok(await dialog.evaluate((el) => el.matches(":modal")));
+    assert.equal(await dialog.evaluate((el) => el.matches(":modal")), false);
+    assert.equal(await page.getByRole("button", { name: "Feedback", exact: true }).count(), 1);
+    await page.getByRole("button", { name: "Feedback", exact: true }).click();
+    await page.getByLabel("Summary", { exact: true }).fill("Expanded editor feedback");
+    await page.getByRole("button", { name: "Review feedback", exact: true }).click();
+    await page.getByText(/Open panel: Compose/).waitFor();
+    await page.getByRole("button", { name: "Close feedback" }).click();
     assert.ok((await dialog.boundingBox()).width > pinned.width);
     await page.reload();
     await dialog.getByLabel("Subject", { exact: true }).waitFor();

@@ -15,7 +15,7 @@ export function useLive(box: string | undefined) {
     const refresh = () => {
       void client.invalidateQueries({ queryKey: ["workspace"] });
       void client.invalidateQueries({ queryKey: ["unified-inbox"] });
-      for (const key of ["inbox", "message", "outbox"])
+      for (const key of ["inbox", "message", "outbox", "drafts"])
         void client.invalidateQueries({ queryKey: [key, box] });
     };
     function connect() {

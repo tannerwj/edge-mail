@@ -1,3 +1,4 @@
+import { pgpNotice } from "../pgp-format";
 import { mailProtection } from "../mail-protection";
 import { erasedMailboxReceipt } from "../person-storage";
 import { reportStatements } from "./reports";
@@ -51,6 +52,19 @@ async function erasedReceipt(env: Store, key: string, meta: Receipt, hash: strin
     .run();
   return true;
 }
+function plainBody(mail: Awaited<ReturnType<typeof PostalMime.parse>>) {
+  return (
+    mail.text ||
+    (mail.html
+      ? convert(mail.html, {
+          wordwrap: false,
+          selectors: [{ selector: "img", format: "skip" }],
+          limits: { maxInputLength: MAX_RAW },
+        })
+      : "")
+  );
+}
+
 async function materialize(env: Store, raw: R2ObjectBody, meta: Receipt) {
   if (raw.size > MAX_RAW) throw new Error("Receipt exceeds parse limit");
   if (await erasedMailboxReceipt(env, meta.mailbox)) return null;
@@ -71,22 +85,16 @@ async function materialize(env: Store, raw: R2ObjectBody, meta: Receipt) {
     .digest("hex");
   if (await erasedReceipt(env, raw.key, meta, hash)) return null;
   const bodyKey = `body/${meta.mailbox}/${hash}.txt`;
-  const body =
-    parsed.text ||
-    (parsed.html
-      ? convert(parsed.html, {
-          wordwrap: false,
-          selectors: [{ selector: "img", format: "skip" }],
-          limits: { maxInputLength: MAX_RAW },
-        })
-      : "");
+  const decoded = plainBody(parsed);
+  const protection = mailProtection(
+    parsed.headers.find((h) => h.key === "content-type")?.value || "",
+    decoded,
+  );
+  const body = protection === "pgp" ? pgpNotice : decoded;
   await env.MAIL.put(bodyKey, body, {
     customMetadata: {
-      protection: mailProtection(
-        parsed.headers.find((h) => h.key === "content-type")?.value || "",
-        body.slice(0, 128),
-      ),
-      formatted: parsed.html ? "yes" : "no",
+      protection,
+      formatted: parsed.html && protection !== "pgp" ? "yes" : "no",
       list: parsed.headers.some((h) => h.key === "list-unsubscribe-post") ? "yes" : "no",
     },
   });

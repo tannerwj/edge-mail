@@ -39,10 +39,11 @@ export function SendingMailbox({
   }
   return (
     <>
-      {!draft.parent && controls.mailboxes.some((b) => b.id !== box.id) && (
+      {!draft.parent && controls.mailboxes.some((b) => b.id !== box.id) ? (
         <label>
-          Sending mailbox
+          Mailbox
           <select
+            aria-label="Sending mailbox"
             value={box.id}
             disabled={uploading}
             onChange={(e) => void transfer(e.target.value)}
@@ -52,12 +53,12 @@ export function SendingMailbox({
             )}
             {controls.mailboxes.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.display_name} · {b.address}
+                {b.display_name}
               </option>
             ))}
           </select>
         </label>
-      )}
+      ) : null}
     </>
   );
 }

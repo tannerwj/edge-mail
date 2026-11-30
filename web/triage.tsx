@@ -1,12 +1,28 @@
-import { Archive, Star, Mail, MailOpen, Folder } from "lucide-react";
+import {
+  Archive,
+  Star,
+  Mail,
+  MailOpen,
+  Ellipsis,
+  Info,
+  Printer,
+  Workflow,
+  Ban,
+  BellOff,
+} from "lucide-react";
 import { fileMessages, refreshMail } from "./triage-notice";
 import { EraseMessage } from "./erasure";
-import React, { useState } from "react";
+import React, { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api, type Box } from "./api";
+import { api, type Box, type detailSchema } from "./api";
 import { destination, type MailView } from "./navigation";
-type Detail = { id: string; is_read: number; starred: number; folder: string; labels: string[] };
+import { WorkspaceDialog } from "./workspace-dialog";
+import { RuleExplanation } from "./rule-explanation";
+
+type Detail = ReturnType<typeof detailSchema.parse>;
+type Panel = "Message actions" | "Delivery details" | "Why is this here?";
+
 function TriageButtons({
   message,
   change,
@@ -16,7 +32,6 @@ function TriageButtons({
 }) {
   return (
     <>
-      {" "}
       <button
         type="button"
         title={message.starred ? "Unstar" : "Star"}
@@ -47,7 +62,17 @@ function TriageButtons({
     </>
   );
 }
-export function Actions({ box, message, view }: { box: Box; message: Detail; view: MailView }) {
+export function Actions({
+  box,
+  message,
+  view,
+  extra,
+}: {
+  box: Box;
+  message: Detail;
+  view: MailView;
+  extra?: ReactNode;
+}) {
   const client = useQueryClient(),
     navigate = useNavigate();
   const archive = useMutation({
@@ -64,174 +89,263 @@ export function Actions({ box, message, view }: { box: Box; message: Detail; vie
     },
   });
   const save = useMutation({
-    mutationFn: (data: { field: string; value: boolean | string }) =>
-      data.field === "feedback"
-        ? api("mailboxes/" + box.id + "/screening/" + message.id, { spam: data.value })
-        : api("mailboxes/" + box.id + "/messages/" + message.id, data),
+    mutationFn: (data: { field: string; value: boolean | string }) => {
+      const mailbox = "mailboxes/" + box.id;
+      if (data.field === "senderBlock")
+        return api(mailbox + "/screening", {
+          pattern: message.sender,
+          disposition: data.value ? "block" : "remove",
+        });
+      if (data.field === "threadMute")
+        return api(mailbox + "/reminders", {
+          ids: [message.thread?.thread_id],
+          action: "thread_mute",
+          muted: data.value,
+        });
+      if (data.field === "feedback")
+        return api(mailbox + "/screening/" + message.id, { spam: data.value });
+      return api(mailbox + "/messages/" + message.id, data);
+    },
     onSuccess: async () => {
       await refreshMail(client);
     },
   });
   const [label, setLabel] = useState("");
+  const [panel, setPanel] = useState<Panel>();
   const change = (field: string, value: string | boolean) => save.mutate({ field, value });
   return (
-    <div className="actions">
-      {!!box.can_edit && (
-        <fieldset disabled={save.isPending || archive.isPending}>
-          <legend>Organize message</legend>
-          <TriageButtons
-            message={message}
-            change={(field, value) =>
-              field === "folder" ? archive.mutate() : change(field, value)
-            }
-          />
-          <details className="organize-more">
-            <summary>
-              <Folder size={16} /> Move or label
-            </summary>
-            <div>
-              {message.folder !== "sent" && (
-                <button type="button" onClick={() => change("feedback", message.folder !== "spam")}>
-                  {message.folder === "spam" ? "Not spam" : "Report spam"}
-                </button>
-              )}
-              {message.folder !== "sent" && message.folder !== "trash" && (
-                <button data-shortcut="#" onClick={() => change("folder", "trash")}>
-                  Move to Trash
-                </button>
-              )}
-              <label>
-                Move to
-                <select value={message.folder} onChange={(e) => change("folder", e.target.value)}>
-                  {[
-                    ...(message.folder === "sent" ? ["sent"] : []),
-                    "inbox",
-                    "archive",
-                    "spam",
-                    "trash",
-                  ].map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (label.trim())
-                    save.mutate(
-                      { field: "label", value: label },
-                      { onSuccess: () => setLabel("") },
-                    );
-                }}
-              >
-                <input
-                  aria-label="Label name"
-                  placeholder="Label"
-                  value={label}
-                  maxLength={80}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-                <button disabled={!label.trim()}>Add label</button>
-              </form>
-            </div>
-          </details>
-        </fieldset>
-      )}
-      {!!box.can_forward && ["spam", "trash"].includes(message.folder) && (
-        <EraseMessage key={message.id} box={box.id} id={message.id} />
-      )}
-      {message.labels.map((l) =>
-        box.can_edit ? (
+    <>
+      <div className="reader-buttons">
+        {!!box.can_edit && (
+          <fieldset disabled={save.isPending || archive.isPending}>
+            <legend>Organize message</legend>
+            <TriageButtons
+              message={message}
+              change={(field, value) =>
+                field === "folder" ? archive.mutate() : change(field, value)
+              }
+            />
+          </fieldset>
+        )}
+        {!!box.can_edit && !["sent", "trash"].includes(message.folder) && (
           <button
-            className="tag"
-            key={l}
+            hidden
+            data-shortcut="#"
             disabled={save.isPending}
-            onClick={() => change("unlabel", l)}
-            aria-label={"Remove label " + l}
+            onClick={() => change("folder", "trash")}
           >
-            {l} ×
+            Move to Trash
           </button>
-        ) : (
-          <span className="tag" key={l}>
-            {l}
-          </span>
-        ),
+        )}
+        {extra}
+        <button
+          type="button"
+          title="Message actions"
+          aria-label="Message actions"
+          aria-haspopup="dialog"
+          onClick={() => setPanel("Message actions")}
+        >
+          <Ellipsis size={19} />
+        </button>
+      </div>
+      {panel && (
+        <MessagePanel
+          {...{ panel, setPanel, box, message, change, label, setLabel }}
+          busy={save.isPending}
+          error={save.error}
+          add={() =>
+            save.mutate({ field: "label", value: label }, { onSuccess: () => setLabel("") })
+          }
+        />
       )}
+      <div className="reader-labels">
+        {message.labels.map((l) =>
+          box.can_edit ? (
+            <button
+              className="tag"
+              key={l}
+              disabled={save.isPending}
+              onClick={() => change("unlabel", l)}
+              aria-label={"Remove label " + l}
+            >
+              {l} ×
+            </button>
+          ) : (
+            <span className="tag" key={l}>
+              {l}
+            </span>
+          ),
+        )}
+      </div>
       {archive.error && <p role="alert">{archive.error.message}</p>}
-      {save.error && <p role="alert">{save.error.message}</p>}
-    </div>
+      {save.error && !panel && <p role="alert">{save.error.message}</p>}
+    </>
   );
 }
 
-export function Appearance() {
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme || "desk");
-  const [color, setColor] = useState(document.documentElement.dataset.color || "system");
+function MessagePanel({
+  panel,
+  setPanel,
+  box,
+  message,
+  change,
+  label,
+  setLabel,
+  busy,
+  error,
+  add,
+}: {
+  panel: Panel;
+  setPanel: (panel?: Panel) => void;
+  box: Box;
+  message: Detail;
+  change: (field: string, value: boolean | string) => void;
+  label: string;
+  setLabel: (value: string) => void;
+  busy: boolean;
+  error: Error | null;
+  add: () => void;
+}) {
   return (
-    <>
-      <label className="appearance" id="list-swipes">
-        <input
-          type="checkbox"
-          defaultChecked={localStorage.getItem("edge-mail-list-swipes") === "on"}
-          onChange={(e) =>
-            localStorage.setItem("edge-mail-list-swipes", e.target.checked ? "on" : "off")
-          }
-        />
-        Swipe inbox rows on this device{" "}
-        <small>Swipe right to archive or left to snooze until tomorrow at 9 AM.</small>
-      </label>
-      <label className="appearance" id="keyboard-shortcuts">
-        <input
-          type="checkbox"
-          defaultChecked={localStorage.getItem("edge-mail-shortcuts") !== "off"}
-          onChange={(e) =>
-            localStorage.setItem("edge-mail-shortcuts", e.target.checked ? "on" : "off")
-          }
-        />{" "}
-        Single-key mailbox shortcuts
-      </label>
-      <label className="appearance" id="read-on-open">
-        <input
-          type="checkbox"
-          defaultChecked={localStorage.getItem("edge-mail-mark-on-open") === "on"}
-          onChange={(e) =>
-            localStorage.setItem("edge-mail-mark-on-open", e.target.checked ? "on" : "off")
-          }
-        />
-        Mark read when opened on this device{" "}
-        <small>Updates the shared unread count in mailboxes you can edit.</small>
-      </label>
-      <label className="appearance" id="color-scheme">
-        Color scheme
-        <select
-          value={color}
-          onChange={(e) => {
-            const next = e.target.value;
-            setColor(next);
-            document.documentElement.dataset.color = next;
-            localStorage.setItem("edge-mail-color", next);
-          }}
-        >
-          <option value="system">Match device</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
+    <WorkspaceDialog key={panel} title={panel} compact onClose={() => setPanel(undefined)}>
+      {panel === "Message actions" && (
+        <div className="message-inspector">
+          <div className="message-commands">
+            <button className="quiet" type="button" onClick={() => setPanel("Delivery details")}>
+              <Info size={16} /> Delivery details
+            </button>
+            <button className="quiet" type="button" onClick={() => setPanel("Why is this here?")}>
+              <Workflow size={16} /> Why is this here?
+            </button>
+            {!!box.can_edit && message.thread && (
+              <button
+                className="quiet"
+                type="button"
+                disabled={busy}
+                onClick={() => change("threadMute", !message.thread?.muted)}
+              >
+                <BellOff size={16} />{" "}
+                {message.thread.muted ? "Unmute conversation" : "Mute conversation"}
+              </button>
+            )}
+            {!!box.can_forward && message.deliveries.length > 0 && message.sender.includes("@") && (
+              <button
+                className="quiet"
+                type="button"
+                disabled={busy}
+                onClick={() => change("senderBlock", !message.sender_blocked)}
+              >
+                <Ban size={16} /> {message.sender_blocked ? "Unblock sender" : "Block sender"}
+              </button>
+            )}
+            <button
+              className="quiet"
+              type="button"
+              onClick={() => {
+                setPanel(undefined);
+                requestAnimationFrame(() => window.print());
+              }}
+            >
+              <Printer size={16} /> Print message
+            </button>
+          </div>
+          {!!box.can_edit && (
+            <Organize {...{ message, change, label, setLabel }} busy={busy} add={add} />
+          )}
+          {!!box.can_forward && ["spam", "trash"].includes(message.folder) && (
+            <EraseMessage key={message.id} box={box.id} id={message.id} />
+          )}
+          {error && <p role="alert">{error.message}</p>}
+        </div>
+      )}
+      {panel === "Delivery details" && <DeliveryDetails message={message} />}
+      {panel === "Why is this here?" && <RuleExplanation box={box.id} id={message.id} />}
+    </WorkspaceDialog>
+  );
+}
+
+function Organize({
+  message,
+  change,
+  label,
+  setLabel,
+  busy,
+  add,
+}: {
+  message: Detail;
+  change: (field: string, value: string | boolean) => void;
+  label: string;
+  setLabel: (value: string) => void;
+  busy: boolean;
+  add: () => void;
+}) {
+  return (
+    <fieldset className="message-organize" disabled={busy}>
+      <legend>Move or label</legend>
+      <label>
+        Move to
+        <select value={message.folder} onChange={(event) => change("folder", event.target.value)}>
+          {[
+            ...(message.folder === "sent" ? ["sent"] : []),
+            "inbox",
+            "archive",
+            "spam",
+            "trash",
+          ].map((name) => (
+            <option key={name} value={name}>
+              {name[0].toUpperCase() + name.slice(1)}
+            </option>
+          ))}
         </select>
       </label>
-      <label id="reading-layout" className="appearance">
-        Reading layout
-        <select
-          value={theme}
-          onChange={(e) => {
-            setTheme(e.target.value);
-            document.documentElement.dataset.theme = e.target.value;
-            localStorage.setItem("edge-mail-layout", e.target.value);
-          }}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (label.trim()) add();
+        }}
+      >
+        <input
+          aria-label="Label name"
+          placeholder="Label name"
+          value={label}
+          maxLength={80}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+        <button disabled={!label.trim()}>Add label</button>
+      </form>
+      {message.folder !== "sent" && (
+        <button
+          className="quiet"
+          type="button"
+          onClick={() => change("feedback", message.folder !== "spam")}
         >
-          <option value="desk">Desk · spacious</option>
-          <option value="compact">Ledger · compact</option>
-        </select>
-      </label>
-    </>
+          {message.folder === "spam" ? "Not spam" : "Report spam"}
+        </button>
+      )}
+      {message.folder !== "sent" && message.folder !== "trash" && (
+        <button type="button" className="quiet" onClick={() => change("folder", "trash")}>
+          Move to Trash
+        </button>
+      )}
+    </fieldset>
+  );
+}
+function DeliveryDetails({ message }: { message: Detail }) {
+  return (
+    <div className="message-inspector">
+      {message.screening && <p>{message.screening}</p>}
+      {!message.deliveries.length && <p>No inbound delivery records.</p>}
+      {message.deliveries.map((item) => (
+        <div className="delivery-record" key={item.id}>
+          <strong>{item.envelope_to}</strong>
+          <small>
+            {item.kind} ·{" "}
+            {Object.entries(JSON.parse(item.auth))
+              .map(([key, value]) => key.toUpperCase() + " " + value)
+              .join(" · ") || "Authentication unknown"}
+          </small>
+        </div>
+      ))}
+    </div>
   );
 }

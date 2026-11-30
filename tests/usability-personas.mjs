@@ -1,10 +1,15 @@
+import { openBrowseMail } from "./browse-mail.mjs";
+import { mobileWorkspace } from "./mobile-workspace.mjs";
+import { deliveryAdmin, keyboardNavigator, silentSync, soloMailbox } from "./persona-polish.mjs";
+import { manyMailboxes } from "./many-mailboxes.mjs";
+import { navigationPersona } from "./navigation-persona.mjs";
 import { fourFeatures } from "./four-features.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { mailFixture } from "./mail-fixture.mjs";
-const { origin, token, wrangler, state, start, json, request, close } = await mailFixture();
+const { origin, token, wrangler, state, start, json, request, sql, close } = await mailFixture();
 let browser;
 async function deliver(to, subject, options = {}) {
   const lines = [
@@ -75,8 +80,22 @@ try {
       b = await json("/api/mailboxes", { name, address });
     boxes.push({ ...b, domain: d.id, address, name });
     await deliver(address, "Pickup reference");
+    if (boxes.length === 1) await soloMailbox(page, origin, boxes[0]);
   }
-  const [, studio] = boxes;
+  await navigationPersona(page, origin, boxes);
+  await mobileWorkspace(browser, origin, boxes);
+  if (process.env.EDGE_MAIL_WEBKIT === "1") {
+    const safari = await webkit.launch();
+    try {
+      await mobileWorkspace(safari, origin, boxes);
+    } finally {
+      await safari.close();
+    }
+  }
+  const [home, studio] = boxes;
+  await silentSync(page, origin, home);
+  await deliveryAdmin(page, origin);
+  await keyboardNavigator(page, origin, studio);
   for (const who of ["editor", "reader"]) {
     await json("/api/users", { email: who + "@example.test" });
     await json("/api/mailboxes/" + studio.id + "/members", {
@@ -109,7 +128,7 @@ try {
   await page.getByLabel("Vacation message").waitFor();
   await go("/settings");
   await page.getByLabel("Find a setting").fill("contacts");
-  await role("button", "Open composer").waitFor();
+  await role("button", "Open templates and contacts in Compose").waitFor();
   await go("/settings/personal");
   await page.getByLabel("Reading layout").selectOption("compact");
   await go("/inboxes");
@@ -118,9 +137,27 @@ try {
   assert.ok(await studioRow.getByRole("img", { name: /1 attachment/ }).isVisible());
   assert.match(await studioRow.locator("time").innerText(), /\d{1,2}:\d{2}/);
   assert.ok((await studioRow.innerText()).includes("Studio support"));
+  await openBrowseMail(page);
+  await role("navigation", "Workspace")
+    .getByRole("link", { name: "Attachments", exact: true })
+    .click();
+  await role("heading", "Attachments").waitFor();
+  await page.waitForURL("**/inboxes/attachments");
+  await page
+    .getByRole("list", { name: "Files" })
+    .getByText("pickup.txt", { exact: true })
+    .first()
+    .waitFor();
+  await go("/inboxes");
   await page.getByLabel("Search mailbox").fill("has:attachment");
   await page.getByLabel("Search mailbox").press("Enter");
   await page.waitForURL("**/inboxes/search/**");
+  await role("heading", "Search results").waitFor();
+  await role("button", "Search scope · All inboxes")
+    .getByText("2 mailboxes", { exact: true })
+    .waitFor();
+  assert.equal(await role("button", "Save this search").count(), 0);
+
   await studioRow.click();
   await role("heading", "Pickup reference").waitFor();
   assert.match(await page.locator(".reader .back").getAttribute("href"), /^\/inboxes\/search\//);
@@ -130,8 +167,11 @@ try {
   );
   assert.ok(new URL(page.url()).pathname.startsWith("/inboxes/search/"));
   await go("/domains/" + studio.domain + "/inbox");
-  await page.getByText("Filters", { exact: true }).click();
-  await page.getByLabel("Has attachment").check();
+  await role("button", "Filters").click();
+  await page
+    .getByRole("dialog", { name: "Search filters" })
+    .getByLabel("Has attachment", { exact: true })
+    .check();
   await role("button", "Apply filters").click();
   await page.waitForURL("**/inbox/search/**");
   await studioRow.waitFor();
@@ -159,9 +199,10 @@ try {
   );
   assert.equal(await draft.getByLabel("Message", { exact: true }).inputValue(), "Tuesday works.");
   await draft.getByText("receipt.txt", { exact: false }).first().waitFor();
-  await draft.getByText("Send later", { exact: true }).click();
-  await draft.getByRole("button", { name: /Tomorrow morning/ }).click();
-  assert.match(await draft.getByLabel("Send at (local time)").inputValue(), /T09:00$/);
+  await draft.getByRole("button", { name: "Send later", exact: true }).click();
+  const schedule = page.getByRole("dialog", { name: "Send later", exact: true });
+  await schedule.getByRole("button", { name: /Tomorrow morning/ }).click();
+  assert.match(await schedule.getByLabel("Send at (local time)").inputValue(), /T09:00$/);
   await page.reload();
   await draft.getByRole("button", { name: "Send to capture" }).click();
   await draft.waitFor({ state: "hidden" });
@@ -206,16 +247,18 @@ try {
     const bounds = await role("button", label).boundingBox();
     assert.ok(bounds.width >= 44 && bounds.height >= 44, label + " must be a 44px touch target");
   }
-  await page.getByText("Snooze or follow up", { exact: true }).click();
+  await page.getByRole("button", { name: "Snooze or follow up", exact: true }).click();
   await page.getByRole("button", { name: /Tomorrow morning/ }).click();
   assert.match(await page.getByLabel("Reminder time").inputValue(), /T09:00$/);
+  await role("button", "Close snooze or follow up").click();
   await page.setViewportSize({ width: 1280, height: 800 });
   await role("button", "Archive").click();
   await page.waitForURL("**/" + studio.id + "/inbox");
   await page.locator(".triage-notice button").click();
   await list.getByRole("link", { name: /Pickup reference/ }).waitFor();
   await go("/inboxes");
-  await role("button", "Select messages").click();
+  await page.getByRole("checkbox", { name: "Select message Pickup reference" }).check();
+  await page.getByText("More actions", { exact: true }).click();
   await role("button", "Select loaded messages").click();
   await role("button", "Move selected to Trash").click();
   await page.locator(".triage-notice button").click();
@@ -255,6 +298,42 @@ try {
     "PASS phone reader · accessible recipients, scoped search and preserved unread state",
   );
   await fourFeatures({ page, go, role, boxes, json, request, start, deliver });
+  await start("owner@example.test");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await manyMailboxes({ page, origin, json, deliver, sql });
+  for (let n = 1; n <= 7; n++)
+    await deliver(studio.address, "Attachment pagination " + n, { body: "Page proof " + n });
+  const phone = await browser.newPage({
+    viewport: { width: 320, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    await phone.goto(origin + "/inboxes/attachments");
+    const files = phone.getByRole("list", { name: "Files" });
+    await files
+      .getByRole("link", { name: /Attachment pagination/ })
+      .first()
+      .waitFor();
+    const before = await files.getByRole("listitem").count();
+    await phone.getByRole("button", { name: "Load older files", exact: true }).tap();
+    await phone.waitForFunction(
+      (count) => document.querySelectorAll(".file-library-row").length > count,
+      before,
+    );
+    assert.equal(
+      await files.getByRole("link", { name: /^Attachment pagination [1-7]$/ }).count(),
+      7,
+    );
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await files.getByRole("link", { name: "Attachment pagination 7", exact: true }).tap();
+    const reader = phone.locator(".reading-toolbar");
+    await reader.getByRole("link", { name: "Attachments", exact: true }).tap();
+    await phone.waitForURL("**/inboxes/attachments");
+    console.log("PASS persona 08 · files on mobile, paginated listing and source-message return");
+  } finally {
+    await phone.close();
+  }
 } finally {
   await browser?.close();
   await close();

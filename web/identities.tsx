@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as z from "zod/mini";
-import { api, type Workspace } from "./api";
-const schema = z.array(z.object({ from: z.string(), signature: z.string() }));
-function useIdentities(box: string, enabled: boolean) {
+import { api, type Box, type Workspace } from "./api";
+const schema = z.array(
+  z.object({ from: z.string(), signature: z.string(), purpose: z.optional(z.string()) }),
+);
+export function useIdentities(box: string, enabled: boolean) {
   return useQuery({
     queryKey: ["identities", box],
     enabled: !!box && enabled,
@@ -16,26 +18,46 @@ export function FromIdentity({
   choice,
   select,
   signature,
+  options,
 }: {
-  box: string;
+  box: Box;
   choice: Choice;
   select: (s: string) => void;
   signature: (v: boolean) => void;
+  options: z.infer<typeof schema>;
 }) {
-  const q = useIdentities(box, true);
-  if (!q.data?.length) return null;
-  const current = q.data.find((i) => i.from === choice.from) ?? q.data[0];
+  if (!options.length) return null;
+  const current = choice.from ? options.find((i) => i.from === choice.from) : options[0];
   return (
     <>
       <label>
-        From address
-        <select value={choice.from ?? current.from} onChange={(e) => select(e.target.value)}>
-          {q.data.map((i) => (
-            <option key={i.from}>{i.from}</option>
+        From
+        <select
+          aria-label="From address"
+          value={current?.from ?? ""}
+          onChange={(e) => select(e.target.value)}
+        >
+          {!current && (
+            <option value="" disabled>
+              Choose a From address
+            </option>
+          )}
+          {options.map((i) => (
+            <option key={i.from} value={i.from}>
+              {i.purpose ? i.from + " · " + i.purpose : i.from}
+            </option>
           ))}
         </select>
       </label>
-      {current.signature && (
+      {!current && (
+        <p className="compose-note" role="alert">
+          The saved From address is unavailable.
+        </p>
+      )}
+      {current && current.from.toLowerCase() !== box.address.toLowerCase() && (
+        <small>Replies go to {box.address}</small>
+      )}
+      {current?.signature && (
         <div>
           <label>
             <input

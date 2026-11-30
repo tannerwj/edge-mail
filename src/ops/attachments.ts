@@ -9,6 +9,7 @@ import { MAX_RAW } from "./receipt";
 type FileEntry = {
   name: string;
   size: number;
+  mime?: string;
   risk: boolean;
   calendar?: boolean;
   preview?: string | null;
@@ -23,11 +24,21 @@ async function files(env: Bindings, path: string, rawKey: string) {
   }
   const raw = await env.MAIL.get(rawKey);
   if (!raw || raw.size > MAX_RAW) throw new Problem(503, "Original message unavailable");
+  const parts = await parseParts(raw);
+  const items: FileEntry[] = [];
+  for (const part of parts) {
+    await env.MAIL.put(path + items.length, part.content, { onlyIf: { etagDoesNotMatch: "*" } });
+    items.push(part.entry);
+  }
+  await env.MAIL.put(key, JSON.stringify(items));
+  return items;
+}
+
+async function parseParts(raw: R2ObjectBody) {
   const mail = await PostalMime.parse(await raw.arrayBuffer(), {
     attachmentEncoding: "arraybuffer",
   });
-  const items: FileEntry[] = [];
-  for (const part of mail.attachments) {
+  return mail.attachments.map((part) => {
     if (typeof part.content === "string") throw new Problem(503, "Attachment decoding failed");
     const name =
       (part.filename || "attachment")
@@ -38,25 +49,50 @@ async function files(env: Bindings, path: string, rawKey: string) {
         .slice(0, 180) || "attachment";
     const risk =
       /\.(exe|com|msi|bat|cmd|ps1|js|vbs|scr|jar|html?|svg|lnk|docm|xlsm|app|dmg)$/i.test(name);
-    await env.MAIL.put(path + items.length, part.content, { onlyIf: { etagDoesNotMatch: "*" } });
-    items.push({
-      name,
-      size: part.content.byteLength,
-      risk,
-      preview: risk
-        ? null
-        : previewType(
-            part.content instanceof ArrayBuffer
-              ? part.content
-              : new Uint8Array(part.content).buffer,
-            part.content.byteLength,
-          ),
-      calendar: part.mimeType.toLowerCase() === "text/calendar" || /\.ics$/i.test(name),
-    });
-  }
-  await env.MAIL.put(key, JSON.stringify(items));
-  return items;
+    const mime = part.mimeType.toLowerCase();
+    const content = part.content;
+    return {
+      content,
+      entry: {
+        name,
+        size: content.byteLength,
+        mime,
+        risk,
+        preview: risk
+          ? null
+          : previewType(
+              content instanceof ArrayBuffer ? content : new Uint8Array(content).buffer,
+              content.byteLength,
+            ),
+        calendar: mime === "text/calendar" || /\.ics$/i.test(name),
+      },
+    };
+  });
 }
+
+export async function describeFiles(
+  env: Bindings,
+  box: string,
+  message: string,
+  rawKey: string,
+  budget: number,
+) {
+  const cached = await env.MAIL.get(prefix(box, message) + "index.json");
+  if (cached) {
+    const entries = await cached.json<FileEntry[]>();
+    if (entries.every((entry) => entry.mime && entry.preview !== undefined))
+      return { entries, bytes: 0 };
+  }
+  const raw = await env.MAIL.get(rawKey);
+  if (!raw) throw new Problem(503, "Original message unavailable");
+  if (raw.size > MAX_RAW || raw.size > budget) {
+    await raw.body.cancel();
+    if (raw.size > MAX_RAW) throw new Problem(503, "Original message exceeds attachment limit");
+    return null;
+  }
+  return { entries: (await parseParts(raw)).map((part) => part.entry), bytes: raw.size };
+}
+
 export async function sourcePart(
   env: Bindings,
   user: string,

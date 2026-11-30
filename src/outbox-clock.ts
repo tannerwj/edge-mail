@@ -5,8 +5,13 @@ import type { Bindings } from "./env";
 import { dispatch } from "./ops/dispatch";
 export class OutboxClock extends DurableObject<Bindings> {
   async schedule(id: string, due: number) {
-    await this.ctx.storage.put("item", id);
-    await this.ctx.storage.setAlarm(due);
+    await this.ctx.storage.transaction(async (tx) => {
+      const current = await tx.getAlarm();
+      if (current === null || due < current) {
+        await tx.put("item", id);
+        await tx.setAlarm(due);
+      }
+    });
   }
   async remind(due: number) {
     await this.ctx.storage.transaction(async (tx) => {
@@ -28,6 +33,14 @@ export class OutboxClock extends DurableObject<Bindings> {
       return;
     }
     const id = await this.ctx.storage.get<string>("item");
-    if (id) await dispatch(this.env, id);
+    if (!id) return;
+    await dispatch(this.env, id);
+    // A previous alarm can wake before the newly selected send time.
+    const next = await this.env.DB.prepare(
+      "SELECT due_ms FROM outbox WHERE id=? AND state='held' AND due_ms>? AND json_type(letter,'$.scheduledFor')='integer' AND json_extract(letter,'$.agent_grant') IS NULL",
+    )
+      .bind(id, Date.now())
+      .first<number>("due_ms");
+    if (next !== null) await this.schedule(id, next);
   }
 }

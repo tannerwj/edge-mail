@@ -48,14 +48,22 @@ async function learned(env: Db, words: string[]) {
       )
     : 0.5;
 }
-export async function screenArrival(env: Db, box: string, id: string, f: Facts) {
+export async function screenArrival(
+  env: Db,
+  box: string,
+  id: string,
+  f: Facts,
+  neverSpam: boolean,
+) {
   const p = await senderPolicy(env, box, f.from[0]);
   let reason = headerDecision(p, f);
+  if (neverSpam && (!reason || reason === "Awaiting sender review"))
+    reason = "Allowed by mail rule";
   if (!reason && p.learn) {
     const score = await learned(env, features(f.subject[0], f.body[0], f.from[0]));
     if (score >= 0.98) reason = "Learned spam pattern";
   }
-  const quarantine = !!reason && reason !== "Allowed sender";
+  const quarantine = !!reason && reason !== "Allowed sender" && reason !== "Allowed by mail rule";
   const writes = [
     env.DB.prepare(
       "INSERT INTO mail_assessment SELECT id,mailbox_id,?,? FROM messages WHERE id=? AND mailbox_id=? ON CONFLICT DO NOTHING",
