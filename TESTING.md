@@ -15,6 +15,16 @@ The browser journeys cover a mailbox owner importing zones, an editor composing 
 
 These tasks run in `pnpm test:e2e` with synthetic identities and disposable mailbox contents.
 
+### Persona and phone passes
+
+Run `pnpm build && node tests/usability-personas.mjs` for ten browser workflows on disposable mailboxes, from a single inbox to fourteen mailboxes with repeated display names, shared permissions and sidebar sync across two browser contexts. For the phone pass, run `pnpm exec playwright install webkit`, then `pnpm build && EDGE_MAIL_WEBKIT=1 node tests/usability-personas.mjs`. It uses Chromium and WebKit touch emulation at 320, 390 and 430 px.
+
+To explore a populated workspace by hand, run `pnpm build && node scripts/demo-workspace.mjs`. It starts a local instance with four mailboxes across two domains and sample mail in every folder, prints the URL and stops on Ctrl-C.
+
+### Scheduled-send retries
+
+[docs/verification/schedule-retries](docs/verification/schedule-retries/README.md) holds a model-checked proof that a retried reschedule cannot move a send after a later edit, and the matching HTTP regression `node tests/schedule-retries.mjs`.
+
 ### Calendar and protected mail
 
 After building the browser assets with `pnpm build`, run `node tests/calendar-invites.mjs` and `node tests/protected-mail.mjs` to repeat the two new journeys on disposable local storage. The calendar test uses normalized vendor samples and verifies captured iTIP MIME. The protected-mail test opens the isolated reader without app credentials, exercises the attempt limit and lifecycle, and checks requests, logs, and persisted bytes for the test password and private text.

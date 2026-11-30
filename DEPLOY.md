@@ -62,7 +62,7 @@ Verify the selected account. Inject `SETUP_TOKEN` from your secret manager and r
 
 Import zones in Settings. Importing only creates local domain records. Create a mailbox, then preview the exact recipient rule with `pnpm domain:connect --check example.com WORKER --only support@example.com`. Read the existing MX, SPF and routing rules before applying. On an unused domain repeat with `--apply`, then send a fictional message from a separate mailbox and verify its envelope under Delivery details. Connect an existing production mail domain only after exporting its current zone configuration, lowering its MX TTL ahead of time and confirming access to its previous mail provider. Keep the previous inbox available during propagation.
 
-Rollback starts with `pnpm domain:connect --check example.com WORKER --only support@example.com --disconnect`, followed by `--apply`. Restore the original MX, SPF, priorities and TTLs from the saved zone records. Check authoritative DNS and an independent resolver, then send another message and find it in the previous inbox. Keep the Edge Mail receipt backlog until the cutover has settled.
+Rollback starts with `pnpm domain:connect --check example.com WORKER --only support@example.com --disconnect`, followed by `--apply`. Restore the original MX, SPF, priorities and TTLs from the saved zone records. A disconnect removes only the literal rules this command created; shared DNS and pre-existing rules stay. The first activation saves the original zone records and rules under `.wrangler/routes/`. Check authoritative DNS and an independent resolver, then send another message and find it in the previous inbox. Keep the Edge Mail receipt backlog until the cutover has settled.
 
 ## Upgrade and recover
 
@@ -75,6 +75,48 @@ To roll back the Worker, use the version printed by the installer. Keep additive
 Check your account's Workers, Email Sending, Queues, D1 and R2 allowances. Every send recipient counts toward sending limits. Attachments, snapshots and locked originals consume storage. Set delivery budgets under Settings. Cloudflare’s [acceptable use policy](https://www.cloudflare.com/acceptable-use-policy/) applies to the operator. The bundled source is MIT licensed. Retain dependency notices when redistributing.
 
 To manage forwarding verification inside Settings, optionally supply the Worker secret `ROUTING_ADDRESS_TOKEN` from your secret manager during installation. Scope it to Email Routing Addresses Write in the installation account. The mailbox owner registers an external address, selects **Request or check verification**, then checks again after the recipient follows Cloudflare’s confirmation link. The installer preserves an existing binding during upgrades. Installations without this permission can use the documented `destination:verify` command.
+
+## Administer an instance
+
+### Disable a user's access
+
+An instance administrator can enter a sign-in email under **Settings → People & access → Disable user access** and preview how many mailboxes will transfer and how many pending sends will be cancelled. Confirming generates a receipt, transfers solely owned mailboxes to the acting administrator and removes the user's domain and mailbox memberships. An owner must disable another owner. Active socket closure resumes through cron if interrupted. Previously submitted provider mail may still arrive. Preserve the receipt when handing off a mailbox. Reinstatement requires an intentional administrative recovery of the account and explicit grants.
+
+### Connect a personal API client
+
+Create the token under **Settings → Agents & integrations → Connected agents** (see [external agents](docs/USING.md#work-with-external-agents)) and keep it in your secret manager. Send it as an HTTP bearer token. Discover operations at `/v1/openapi.json`, call them with JSON at `/v1/<operation>`, or point an MCP client at `/mcp`. The inbox and Settings stay behind the instance Access policy; the integration paths validate bearer credentials in the Worker. Revoking a token revokes its descendants. Restoring a backup revokes restored grants and disables forwarding destinations until reviewed.
+
+### Sender screening and vacation replies
+
+Mailbox owners can enable the screener or learned filtering in **Settings → Mail handling → Sender screening**. Held mail is stored in Spam and appears in the review list. Approving the sender releases held messages still in Spam. **Report spam** and **Not spam** update instance-level feedback. Classification begins after four examples of each class. Classification stores bounded hashes and counts in D1. Restoring the feedback rows rebuilds the counts.
+
+For a vacation response, add a mailbox rule with the **Vacation reply** action. Set optional start and end times, the message and the days between replies to the same sender (1–30, default 7). Replies go only to authenticated, directly addressed arrivals with a suitable envelope sender, and use the regular outbox budget. Disabling the rule also stops its pending replies at dispatch.
+
+### Connect an OAuth client
+
+Enter the instance MCP URL in your mail client. Clients can use their HTTPS client metadata document or register through the advertised registration endpoint. Review the client name, callback host, mailbox selection, permissions and lifetime on the Access-protected consent screen. Revoking the grant in Settings cuts off its descendants. Access tokens last up to 15 minutes. A client receives a replacement refresh token on each successful refresh. Presenting a spent refresh token revokes that grant.
+
+The installer provisions one private Workers KV namespace for the authorization server. Registration expires after 30 days and is capped at 256 live registrations. D1 tracks consent ownership, token digests and refresh reuse. Recovery discards temporary authorization records and revokes restored grants. Reconnect clients after restoring an instance.
+
+### Permanent deletion and recovery
+
+A mailbox owner can open a message in Trash or Spam and confirm **Delete permanently**. Settings shows the deletion time and outstanding object cleanup. Moving a message out of either folder before its 30-day retention period ends prevents automatic deletion. A new installation starts the clock on existing Trash and Spam when it applies migration 21.
+
+Erasure writes the content-free deletion receipt to the mailbox's R2 bucket before removing the message and its search entry. Keep the entire `deletions/` prefix with every recoverable backup. The restore worker consults the current ledger before copying objects and again before completing recovery. Do not point traffic at an older application version that predates erasure after a mailbox has issued a receipt. Restore to isolated storage using an erasure-aware Worker and verify the deletion receipts before enabling users or outbound mail.
+
+A provider lock can retain raw and Sent objects for 35 days. Cloudflare D1 Time Travel retains historical database data according to the account plan, up to 30 days. The cleanup job retries eligible objects. An exported mailbox or an independent backup in someone else's possession follows that copy's retention policy.
+
+### Delivery budgets, alerts and provider credentials
+
+In **Settings → Delivery & operations → Delivery budgets and alerts**, an instance owner can pause sending, pause agent writes, set a calendar-month instance cap, or assign a daily cap to a sign-in. Limits count recipients across To, Cc and Bcc. D1 reserves units atomically before contacting the provider. An uncertain submission retains its reservation. Raising a limit makes eligible deferred submissions available to the next consumer. A provider suspension pauses outbound delivery until an owner resumes it. Owners can read and acknowledge complaints, uncertain submissions, processing failures and capacity warnings in Settings and receive them through enrolled Web Push devices.
+
+The CLI installer supplies the deployment account ID. To enable account analytics, supply a Worker secret named `ACCOUNT_ANALYTICS_TOKEN` with Analytics Read for that one account. The scheduled job requests aggregated terminal sending operations across its domains once per hour. Settings shows the observation time. Missing credentials, unsuccessful queries and stale data display as unavailable. Inspect the provider billing view for billable sends. Local hard limits use the D1 ledger independently.
+
+For provider suppressions, supply `SUPPRESSION_API_TOKEN` with Email Sending Edit limited to the installation account. Use the Worker secret-entry prompt or pipe the value from your secret manager. The view selects the deployed sending domain and paginates the provider's current records. An instance owner can confirm removal of a mutable domain entry. Provider read-only and account-wide suppressions remain under Cloudflare account administration. Rotate or remove the optional credentials in Worker settings to revoke access.
+
+### Mailbox storage and inbound limits
+
+In Settings, an instance owner can set warning and hard limits per mailbox. Storage is measured in bytes across raw and sent mail, attachments, bodies and formatted content. The index estimate uses the measured 2,490 bytes per message. A hard storage limit reserves three times each incoming MIME size for the original and its decoded content until R2 inventory catches up. The first inventory must finish before a mailbox with a hard R2 limit accepts more receipts. Sender and recipient caps use a rolling minute. Imports honor storage limits. The scheduled worker inventories configured mailboxes in pages of up to 500 objects. Unconfigured mailboxes incur one D1 policy lookup per receipt. Clear the limits to resume unrestricted receipt. A D1-full counter failure leaves an already resolvable address on the normal R2 receipt and reconciliation path.
 
 ## Optional MTA-STS and TLS reports
 
