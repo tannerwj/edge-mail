@@ -13,7 +13,7 @@ const tools = ["search", "execute"].map((name) => ({
   description:
     name === "search"
       ? "Search the scope-filtered operations array with an async arrow function."
-      : "Run an async arrow function using mail operations.",
+      : "Run up to 25 mail operations with an async arrow function. Await each write. Per-call results are returned even if the program stops on an error.",
   inputSchema: {
     type: "object",
     properties: { code: { type: "string" }, dry_run: { type: "boolean" } },

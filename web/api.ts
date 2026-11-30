@@ -88,6 +88,14 @@ const conversationFields = {
 };
 export const conversationSchema = z.object(conversationFields);
 export const detailSchema = z.object({
+  protectedMail: z.optional(
+    z.nullable(
+      z.object({
+        state: z.enum(["active", "revoked", "expired"]),
+        expires: z.nullable(z.number()),
+      }),
+    ),
+  ),
   ...message,
   thread: z.optional(
     z.nullable(

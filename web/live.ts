@@ -15,7 +15,7 @@ export function useLive(box: string | undefined) {
     const refresh = () => {
       void client.invalidateQueries({ queryKey: ["workspace"] });
       void client.invalidateQueries({ queryKey: ["unified-inbox"] });
-      for (const key of ["inbox", "message", "outbox", "drafts"])
+      for (const key of ["inbox", "message", "outbox", "drafts", "calendar"])
         void client.invalidateQueries({ queryKey: [key, box] });
     };
     function connect() {
@@ -35,7 +35,7 @@ export function useLive(box: string | undefined) {
           client.removeQueries({ queryKey: ["unified-inbox"] });
           for (const key of ["outbox", "drafts"])
             client.removeQueries({ queryKey: [key, "combined"] });
-          for (const key of ["inbox", "message", "outbox", "drafts"])
+          for (const key of ["inbox", "message", "outbox", "drafts", "calendar"])
             client.removeQueries({ queryKey: [key, box] });
           void client.invalidateQueries({ queryKey: ["workspace"] });
           void recheckDevice().catch(() => {});

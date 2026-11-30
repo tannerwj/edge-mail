@@ -25,8 +25,29 @@ function plan(item: Envelope, mail: Outgoing, headers: Record<string, string>): 
     "MIME-Version: 1.0",
   ];
   const boundary = "edge-mail-" + item.id;
+  head.push("Message-ID: <" + item.id + "@" + item.from_addr.split("@")[1] + ">");
+  if (mail.itip) {
+    return [
+      [
+        ...head,
+        'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+        "",
+        "--" + boundary,
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        wrap(Buffer.from(mail.body)),
+        "--" + boundary,
+        "Content-Type: text/calendar; method=REPLY; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        wrap(Buffer.from(mail.itip)),
+        "--" + boundary + "--",
+        "",
+      ].join(crlf),
+    ];
+  }
   if (mail.pgp) {
-    head.push("Message-ID: <" + item.id + "@" + item.from_addr.split("@")[1] + ">");
     return [[...head, ...encryptedParts(boundary, mail.body)].join(crlf)];
   }
   const files = mail.files || [];

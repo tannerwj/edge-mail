@@ -34,7 +34,7 @@ const withAgents = [
   "triage_undo",
   "agent_code_usage",
 ] as const;
-export const migration = "0042_contact_groups.sql";
+export const migration = "0048_mailbox_sending_identities.sql";
 const withScreening = [
   ...withAgents,
   "mailbox_screening",
@@ -73,7 +73,12 @@ const withPurposes = [...withClaims, "address_purposes"] as const;
 const withSidebar = [...withPurposes, "sidebar_layouts"] as const;
 const withDraftRequests = [...withSidebar, "draft_requests"] as const;
 const withFormats = [...withDraftRequests, "compose_template_formats"] as const;
-export const tables = [...withFormats, "contact_groups"] as const;
+const withGroups = [...withFormats, "contact_groups"] as const;
+const withCalendar = [...withGroups, "calendar_versions"] as const;
+const withReasons = [...withCalendar, "delivery_reasons"] as const;
+const withAudit = [...withReasons, "agent_audit_targets"] as const;
+const withLabels = [...withAudit, "mailbox_labels"] as const;
+export const tables = [...withLabels, "mailbox_sending_identities"] as const;
 const inventories: Record<string, readonly (typeof tables)[number][]> = {
   "0007_snapshots.sql": first,
   "0008_instance_keys.sql": withKeys,
@@ -110,6 +115,12 @@ const inventories: Record<string, readonly (typeof tables)[number][]> = {
   "0039_attachment_listing.sql": withSidebar,
   "0040_draft_requests.sql": withDraftRequests,
   "0041_workspace_name.sql": withFormats,
+  "0042_contact_groups.sql": withGroups,
+  "0043_calendar_versions.sql": withCalendar,
+  "0044_protected_mail.sql": withCalendar,
+  "0045_delivery_reasons.sql": withReasons,
+  "0046_agent_audit_targets.sql": withAudit,
+  "0047_mailbox_labels.sql": withLabels,
   [migration]: tables,
 };
 export function snapshotTables(version: string) {
@@ -120,6 +131,7 @@ export function snapshotTables(version: string) {
 
 // Derived classifier frequencies and short-lived login material are rebuilt or revoked on recovery.
 export const ephemeralTables = new Set([
+  "protected_mail",
   "quota_usage",
   "quota_reservations",
   "person_erasures",

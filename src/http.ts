@@ -1,10 +1,10 @@
+import { protectedContent } from "./protected-content";
 import { changeDraftRequest } from "./ops/draft-requests";
 import { saveSidebarLayout } from "./ops/sidebar-layout";
-import { mailboxContent, messageWrite, readDraftView } from "./http-message";
+import { composeWrite, mailboxContent, messageWrite, readDraftView } from "./http-message";
 import { conversationPage } from "./ops/conversation-page";
 
 import { projectFeedback } from "./project-feedback";
-import { outboxAction } from "./ops/outbox-action";
 import { transportPolicy } from "./transport-policy";
 import { standardMailboxes } from "./ops/standard-mailboxes";
 import { notificationTargets } from "./ops/rule-notifications";
@@ -41,7 +41,6 @@ import { offboard } from "./ops/offboard";
 import { uploadFile } from "./ops/compose-files";
 import { importDomains } from "./ops/domain-import";
 
-import { formatted } from "./ops/formatted";
 import { contentResponse } from "./ops/attachments";
 import { connectLive } from "./live";
 import assets from "./install-assets.json";
@@ -65,7 +64,6 @@ import {
 } from "./ops/mailboxes";
 import { outbox } from "./ops/outbox";
 import { workspaceTriage } from "./ops/workspace-triage";
-import { writeMailboxDraft } from "./ops/write-draft";
 import { drafts } from "./ops/drafts";
 import { triage } from "./ops/triage";
 import { inbox, readMessage } from "./ops/inbox";
@@ -141,32 +139,28 @@ function readApi(env: Bindings, user: User, url: URL) {
   if (action === "quota") return mailboxQuota(env, user, box);
   return mailboxRead(env, user, box, action, id, url);
 }
+const mailboxBodyLimits = new Map([
+  ["drafts", 1000000],
+  ["protected-draft", 145000],
+  ["library", 120000],
+]);
 async function api(req: Request, env: Bindings, user: User, url: URL) {
   const [, , area, box, action, id, extra] = url.pathname.split("/");
   if (extra) throw new Problem(404, "Unknown operation");
   if (req.method === "GET") return readApi(env, user, url);
-  if (req.method === "POST") {
-    if (area === "mailboxes" && box && action === "drafts")
-      return writeMailboxDraft(env, user, box, id, await input(req, 1000000));
-    if (url.pathname === "/api/inbox/triage")
-      return workspaceTriage(env, user, await input(req, 32768));
-    if (url.pathname === "/api/sidebar-layout")
-      return saveSidebarLayout(env, user, await input(req, 262144));
-    const data = await input(
-      req,
-      area === "mailboxes" && action === "library"
-        ? 120000
-        : area === "project-feedback"
-          ? 16384
-          : 8192,
+  if (req.method !== "POST") throw new Problem(404, "Unknown operation");
+  if (area === "mailboxes" && box) {
+    const data = await input(req, mailboxBodyLimits.get(action) ?? 8192);
+    return (
+      composeWrite(env, user, { box, action, id, origin: url.origin }, data) ??
+      mutate(env, user, url, data)
     );
-    if (area === "mailboxes" && box && id && action === "formatted")
-      return formatted(env, user.id, box, id, url.origin, data.images);
-    if (area === "mailboxes" && box && id && action === "outbox")
-      return outboxAction(env, user, box, id, data);
-    return mutate(env, user, url, data);
   }
-  throw new Problem(404, "Unknown operation");
+  if (url.pathname === "/api/inbox/triage")
+    return workspaceTriage(env, user, await input(req, 32768));
+  if (url.pathname === "/api/sidebar-layout")
+    return saveSidebarLayout(env, user, await input(req, 262144));
+  return mutate(env, user, url, await input(req, area === "project-feedback" ? 16384 : 8192));
 }
 function mailboxWrite(
   env: Bindings,
@@ -369,7 +363,8 @@ export async function http(
 ) {
   const url = new URL(req.url);
   if (url.hostname.startsWith("mta-sts.")) return transportPolicy(req, env, url);
-  if (env.CONTENT_ORIGIN && url.origin === env.CONTENT_ORIGIN) return contentResponse(req, env);
+  if (env.CONTENT_ORIGIN && url.origin === env.CONTENT_ORIGIN)
+    return protectedContent(req, env, url) ?? contentResponse(req, env);
   let res: Response;
   try {
     if (protocolPaths.has(new URL(req.url).pathname) && ctx)

@@ -1,3 +1,4 @@
+import { mailboxCatalog } from "./mailbox-catalog";
 import { draftCatalog } from "./draft-catalog";
 import { directoryCatalog } from "./directory-catalog";
 import type { Scope } from "./grants";
@@ -10,6 +11,13 @@ export type Entry = {
   mailbox?: boolean;
 };
 const libraryEntries: [string, string, string[]][] = [
+  ["contact_group_list", "List named contact groups", []],
+  [
+    "contact_group_save",
+    "Save a group with up to 50 comma-separated addresses",
+    ["name", "addresses"],
+  ],
+  ["contact_group_remove", "Remove a named contact group", ["name"]],
   ["contact_list", "Find contacts in a mailbox", ["q"]],
   ["template_list", "List your private compose templates", []],
   ["contact_save", "Save a named mailbox contact", ["address", "name"]],
@@ -18,11 +26,13 @@ const libraryEntries: [string, string, string[]][] = [
   ["template_remove", "Remove one of your private compose templates", ["id"]],
 ];
 export const catalog: Entry[] = [
+  ...mailboxCatalog,
   ...directoryCatalog,
   {
     name: "send_quota_get",
     scope: "admin",
-    description: "Read instance recipient limits and account analytics",
+    description:
+      "Read live local recipient usage by mailbox and user, with a timestamped optional account sample",
     fields: [],
   },
   {
@@ -223,9 +233,17 @@ export const catalog: Entry[] = [
     write: true,
   },
   {
-    name: "rule_delete",
+    name: "rule_disable",
     scope: "mail.write",
     description: "Disable a mailbox rule at the specified revision",
+    fields: ["mailbox", "id", "revision", "dry_run"],
+    mailbox: true,
+    write: true,
+  },
+  {
+    name: "rule_delete",
+    scope: "mail.write",
+    description: "Compatibility alias for rule_disable. Preserves revision history.",
     fields: ["mailbox", "id", "revision", "dry_run"],
     mailbox: true,
     write: true,
@@ -238,61 +256,6 @@ export const catalog: Entry[] = [
     mailbox: true,
   },
   ...draftCatalog,
-  {
-    name: "mail_send",
-    scope: "mail.write",
-    description: "Compose and submit a message once",
-    fields: [
-      "mailbox",
-      "to",
-      "cc",
-      "bcc",
-      "subject",
-      "from",
-      "include_signature",
-      "body",
-      "attachments",
-      "idempotency_key",
-      "scheduledFor",
-      "dry_run",
-    ],
-    mailbox: true,
-    write: true,
-  },
-  {
-    name: "mail_reply",
-    scope: "mail.write",
-    description: "Reply to an existing message",
-    fields: [
-      "mailbox",
-      "message",
-      "body",
-      "reply_all",
-      "attachments",
-      "idempotency_key",
-      "scheduledFor",
-      "dry_run",
-    ],
-    mailbox: true,
-    write: true,
-  },
-  {
-    name: "mail_forward",
-    scope: "mail.write",
-    description: "Forward an existing message to named recipients",
-    fields: [
-      "mailbox",
-      "message",
-      "to",
-      "body",
-      "attachments",
-      "idempotency_key",
-      "scheduledFor",
-      "dry_run",
-    ],
-    mailbox: true,
-    write: true,
-  },
   {
     name: "whoami",
     scope: "mail.read",
@@ -308,7 +271,8 @@ export const catalog: Entry[] = [
   {
     name: "thread_search",
     scope: "mail.read",
-    description: "Search mailbox conversations",
+    description:
+      "Search mailbox conversations. Operators include from:, to:, subject:, label:, in: or folder:, is:, has:attachment, before:, after:, older_than:, newer_than:, larger:. Pass next as cursor for another page.",
     fields: ["mailbox", "q", "cursor"],
     mailbox: true,
   },

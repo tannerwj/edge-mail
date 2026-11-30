@@ -1,3 +1,5 @@
+import { recipientDelivery } from "./delivery-summary";
+import { protectedNotice } from "./protected-mail";
 import { sendDecision } from "../agents/policies";
 import { safeOutgoingFormat } from "../outgoing-format";
 import { formatText } from "../rich-text";
@@ -20,6 +22,7 @@ export type Outgoing = Omit<Letter, "to" | "cc" | "bcc"> & {
   replyAlias?: string;
   replyForward?: string;
   vacation?: boolean;
+  itip?: string;
   html?: string;
 };
 export type Item = {
@@ -78,7 +81,23 @@ export async function outbox(env: Bindings, p: Principal, box: string, id?: stri
     .bind(...args, id)
     .first();
   if (!row) throw new Problem(404, "Outbox item unavailable");
-  return row;
+  const delivery = await recipientDelivery(env, box, id, true);
+  const failed = delivery.filter((event) => ["bounced", "failed", "rejected"].includes(event.kind));
+  return {
+    ...row,
+    delivery,
+    ...(row.state === "held"
+      ? {
+          state_detail: row.awaiting_approval
+            ? "Awaiting approval"
+            : row.scheduled_for
+              ? "Scheduled to send later"
+              : "Waiting for the undo window",
+        }
+      : {}),
+    state: row.state === "sent" && failed.length ? "delivery_failed" : row.state,
+    ...(row.state === "sent" && failed.length ? { error_code: "recipient_delivery_failed" } : {}),
+  };
 }
 export function provider(env: Bindings) {
   if (env.SEND_MODE === "cloudflare" && env.OUTBOUND && env.SEND_FROM && env.SEND_MAILBOX)
@@ -132,6 +151,37 @@ async function verifyAttachments(
     await storedFiles(env, box, id, letter.files, false);
   }
 }
+export async function deliveryIdentity(
+  env: Bindings,
+  box: string,
+  mailbox: string,
+  letter: Outgoing,
+) {
+  const reply = address(mailbox).canonical;
+  const hosts = [
+    ...new Set([...letter.to, ...letter.cc, ...letter.bcc].map((v) => address(v).host)),
+  ];
+  const local =
+    (env.SEND_MODE === "local" || (env.SEND_MODE !== "capture" && env.PROBE_MODE !== "capture")) &&
+    !!hosts.length &&
+    !letter.forwardedFrom &&
+    !letter.replyForward &&
+    (await env.DB.prepare(
+      "SELECT count(*) AS n FROM domains WHERE name IN (SELECT value FROM json_each(?))",
+    )
+      .bind(JSON.stringify(hosts))
+      .first<number>("n")) === hosts.length;
+  if (local && (!letter.from || letter.from === reply)) {
+    const signature = await env.DB.prepare(
+      "SELECT signature FROM identity_signatures WHERE mailbox_id=? AND address=?",
+    )
+      .bind(box, reply)
+      .first<string>("signature");
+    return { mode: "local", reply, from: reply, signature: signature ?? "" };
+  }
+  const { from, signature } = await chooseIdentity(env, box, reply, letter.from);
+  return { mode: provider(env), reply, from, signature };
+}
 async function prepareSubmission(
   env: Bindings,
   box: string,
@@ -139,10 +189,8 @@ async function prepareSubmission(
   mailboxAddress: string,
   letter: Outgoing,
 ) {
-  const mode = provider(env),
-    reply = address(mailboxAddress).canonical;
-  const { from, signature } = await chooseIdentity(env, box, reply, letter.from);
-  if (letter.pgp) return { mode, reply, from };
+  const { mode, reply, from, signature } = await deliveryIdentity(env, box, mailboxAddress, letter);
+  if (letter.pgp || letter.protectedId) return { mode, reply, from };
   const suffix = signature && letter.include_signature !== false ? "\n\n-- \n" + signature : "";
   const format = letter.format && { html: safeOutgoingFormat(letter.format), suffix };
   const formatted = formatText(
@@ -156,6 +204,46 @@ async function prepareSubmission(
   letter.html = formatted.html;
   await verifyAttachments(env, box, id, from, reply, letter);
   return { mode, reply, from };
+}
+async function readyLetter(
+  env: Bindings,
+  draft: string,
+  options: { actor: string; box: string; scheduled: unknown; delegated: boolean },
+) {
+  const result = prepareLetter(draft);
+  if (!result.letter.protectedId) return result;
+  if (options.delegated || options.scheduled !== undefined)
+    throw new Problem(400, "Send protected mail now from the browser");
+  result.letter.body = await protectedNotice(
+    env,
+    result.letter.protectedId,
+    options.actor,
+    options.box,
+  );
+  return result;
+}
+function sendAudit(
+  env: Bindings,
+  args: {
+    agent?: { credential: Credential; op: string };
+    letter: Outgoing;
+    id: string;
+    audit: string;
+    now: number;
+  },
+) {
+  const { agent, letter, id, audit, now } = args;
+  const c = agent?.credential;
+  return c && agent
+    ? [
+        env.DB.prepare(
+          "INSERT INTO agent_audit SELECT ?,?,actor,mailbox_id,?,?,1 FROM outbox WHERE id=? AND json_extract(letter,'$.agent_audit')=?",
+        ).bind(audit, c.grant, agent.op, now, id, audit),
+        env.DB.prepare(
+          "INSERT INTO agent_audit_targets SELECT id,?,? FROM agent_audit WHERE id=?",
+        ).bind(JSON.stringify([...letter.to, ...letter.cc]), id, audit),
+      ]
+    : [];
 }
 export async function submitDraft(
   env: Bindings,
@@ -181,7 +269,12 @@ export async function submitDraft(
   if (!draft) return outbox(env, p, box, id);
   if (draft.revision !== data.revision)
     throw new Problem(409, "Reopen the current draft before sending");
-  const { letter, units } = prepareLetter(draft.content);
+  const { letter, units } = await readyLetter(env, draft.content, {
+    actor,
+    box,
+    scheduled: data.scheduledFor,
+    delegated: !!agent,
+  });
   const { mode, reply, from } = await prepareSubmission(env, box, id, draft.address, letter);
   const now = Date.now(),
     due = dispatchTime(now, data);
@@ -218,13 +311,7 @@ export async function submitDraft(
       ...scopeArgs,
       ...(c ? guard(c, box) : []),
     ),
-    ...(c && agent
-      ? [
-          env.DB.prepare(
-            "INSERT INTO agent_audit SELECT ?,?,actor,mailbox_id,?,?,1 FROM outbox WHERE id=? AND json_extract(letter,'$.agent_audit')=?",
-          ).bind(audit, c.grant, agent.op, now, id, audit),
-        ]
-      : []),
+    ...sendAudit(env, { agent, letter, id, audit, now }),
     env.DB.prepare(
       "DELETE FROM drafts WHERE id=? AND actor=? AND mailbox_id=? AND EXISTS(SELECT 1 FROM outbox o WHERE o.id=drafts.id AND o.actor=drafts.actor AND o.mailbox_id=drafts.mailbox_id)",
     ).bind(id, actor, box),

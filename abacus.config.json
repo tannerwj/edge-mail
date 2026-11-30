@@ -39,7 +39,7 @@
       {
         "label": "SPA JS (standard mail, gzip)",
         "dir": "dist/client/assets",
-        "match": "^(?!.*(?:pgp-|noble_|sha512\\.min-|nacl-fast\\.min-|legacy_ciphers\\.min-|argon2id\\.min-|unbzip2-stream\\.min-)).*\\.js$",
+        "match": "^(?!.*(?:password-(?:compose|crypto)|protected-|pgp-|noble_|sha512\\.min-|nacl-fast\\.min-|legacy_ciphers\\.min-|argon2id\\.min-|unbzip2-stream\\.min-)).*\\.js$",
         "max": 302080
       },
       {
@@ -47,6 +47,12 @@
         "dir": "dist/client/assets",
         "match": "(?:pgp-|noble_|sha512\\.min-|nacl-fast\\.min-|legacy_ciphers\\.min-|argon2id\\.min-|unbzip2-stream\\.min-).*\\.js$",
         "max": 167936
+      },
+      {
+        "label": "SPA JS (on-demand password protection, gzip)",
+        "dir": "dist/client/assets",
+        "match": "(?:password-(?:compose|crypto)|protected-).*\\.js$",
+        "max": 20480
       },
       {
         "label": "SPA largest JS chunk (gzip)",
@@ -63,7 +69,7 @@
       }
     ],
     "worker": {
-      "max": 409600
+      "max": 430080
     }
   },
   "ratchet": {

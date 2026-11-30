@@ -1,5 +1,5 @@
 import { signedAlias } from "./reply-through";
-import { defaultSender } from "./identities";
+import { assignedSender } from "./identities";
 import { ulid } from "ulid";
 import { address } from "../address";
 import type { Bindings } from "../env";
@@ -32,7 +32,8 @@ export async function queuedResend(
   } catch {
     reason ||= "sending_unavailable";
   }
-  if (mode === "cloudflare" && !defaultSender(env, mailbox)) reason ||= "identity_unavailable";
+  const sender = mode === "cloudflare" ? await assignedSender(env, box, mailbox) : mailbox;
+  if (!sender) reason ||= "identity_unavailable";
   const content = facts.parsed_digest[0];
   const source = facts["header:message-id"]?.[0] || content;
   const claim = attempt(
@@ -57,7 +58,7 @@ export async function queuedResend(
     JOIN egress_destinations d ON d.id=f.destination LEFT JOIN delegated_rules dg ON dg.rule_id=f.rule_id AND dg.revision=f.revision WHERE f.id=? AND f.state='claimed'`).bind(
       v.owner,
       mode,
-      mode === "cloudflare" ? defaultSender(env, mailbox) || "" : mailbox,
+      sender || "",
       mailbox,
       "Fwd: " + subject.slice(0, 800),
       "Forwarded message from " +

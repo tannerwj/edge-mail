@@ -1,15 +1,27 @@
+import { checkExternalRecipients } from "./recipient-check";
 import { writable } from "../ops/access";
 import { sendDecision } from "./policies";
-import { mailboxIdentities } from "../ops/identities";
 import { referencedFiles } from "./uploads";
 import { ulid } from "ulid";
 import { type Bindings, Problem, requireValue } from "../env";
 import { type Credential, digest } from "./grants";
 import { validateLetter, initialLetter, saveDraft, drafts } from "../ops/drafts";
-import { dispatchTime, submitDraft, prepareLetter, outbox, provider } from "../ops/outbox";
+import { dispatchTime, submitDraft, prepareLetter, outbox, deliveryIdentity } from "../ops/outbox";
 import { ruleChange, ruleDetail } from "../ops/rules";
 type Args = Record<string, unknown>;
+function idempotency(value: unknown) {
+  if (typeof value !== "string" || !value.trim() || value.length > 160)
+    throw new Problem(400, "Provide an idempotency_key of 1–160 characters");
+  return value;
+}
 const blank = { to: "", cc: "", bcc: "", body: "", subject: "" };
+function requireBrowserEncryption(value: unknown) {
+  if (value === true)
+    throw new Problem(
+      422,
+      "Use the browser’s OpenPGP or password-protected composer to send encrypted mail.",
+    );
+}
 const recipientLine = (v: unknown) =>
   Array.isArray(v) && v.every((s) => typeof s === "string") ? v.join(", ") : v;
 async function content(env: Bindings, box: string, op: string, a: Args) {
@@ -51,7 +63,7 @@ async function reserve(
   box: string,
   job: { key: unknown; intent: string; draft?: string },
 ) {
-  const key = requireValue(job.key, 160);
+  const key = idempotency(job.key);
   const id = job.draft || ulid();
   await env.DB.prepare(
     "INSERT INTO agent_requests SELECT ?,?,?,?,? WHERE EXISTS(" +
@@ -72,13 +84,13 @@ async function reserve(
 }
 async function updateDraft(env: Bindings, c: Credential, box: string, a: Args, dry: boolean) {
   const agent = { credential: c, op: "draft_update" };
-  const letter = validateLetter(a.content);
-  if (dry) {
-    const current = await drafts(env, c.user, box, requireValue(a.id, 26));
-    if (!("revision" in current) || current.revision !== a.revision)
-      throw new Problem(409, "Reopen the current draft before saving");
-    return { would_update: a.id };
-  }
+  const current = await drafts(env, c.user, box, requireValue(a.id, 26));
+  if (!("revision" in current) || current.revision !== a.revision)
+    throw new Problem(409, "Reopen the current draft before saving");
+  if (!a.content || typeof a.content !== "object" || Array.isArray(a.content))
+    throw new Problem(400, "Provide draft content fields to change");
+  const letter = validateLetter({ ...current.content, ...a.content });
+  if (dry) return { would_update: a.id };
   return saveDraft(
     env,
     c.user,
@@ -92,8 +104,9 @@ async function updateDraft(env: Bindings, c: Credential, box: string, a: Args, d
   );
 }
 async function sendExistingDraft(env: Bindings, c: Credential, box: string, a: Args, dry: boolean) {
+  requireBrowserEncryption(a.require_encryption);
   const op = "draft_send",
-    key = requireValue(a.idempotency_key, 160),
+    key = idempotency(a.idempotency_key),
     agent = { credential: c, op };
   const id = requireValue(a.id, 26);
   if (!dry)
@@ -120,6 +133,32 @@ async function createAgentDraft(env: Bindings, c: Credential, box: string, a: Ar
   return saveDraft(env, c.user, box, undefined, { id, content: letter, parent, mode }, agent);
 }
 
+async function planSend(env: Bindings, box: string, op: string, a: Args) {
+  requireBrowserEncryption(a.require_encryption);
+  const planned = await content(env, box, op, a);
+  const { letter: outgoing, units } = prepareLetter(JSON.stringify(planned.letter));
+  const recipients = [...outgoing.to, ...outgoing.cc, ...outgoing.bcc];
+  return { planned, outgoing, recipients, units };
+}
+async function sendWarnings(
+  env: Bindings,
+  box: string,
+  plan: Awaited<ReturnType<typeof planSend>>,
+  includeSignature: unknown,
+) {
+  const mailbox = await env.DB.prepare("SELECT address FROM mailboxes WHERE id=?")
+    .bind(box)
+    .first<string>("address");
+  if (!mailbox) throw new Problem(404, "Mailbox unavailable");
+  const identity = await deliveryIdentity(env, box, mailbox, plan.outgoing);
+  const unchecked_domains =
+    identity.mode === "cloudflare" ? await checkExternalRecipients(env, plan.recipients) : [];
+  const signature_warning =
+    includeSignature === true && !identity.signature
+      ? "No signature is configured for the selected sending identity."
+      : undefined;
+  return { protection: "none", signature_warning, unchecked_domains };
+}
 export async function writeMail(
   env: Bindings,
   c: Credential,
@@ -136,22 +175,20 @@ export async function writeMail(
   }
   if (op === "draft_create") return createAgentDraft(env, c, box, a, dry);
   if (op === "draft_send") return sendExistingDraft(env, c, box, a, dry);
-  const key = requireValue(a.idempotency_key, 160);
-  const planned = await content(env, box, op, a);
-  const { letter: outgoing, units } = prepareLetter(JSON.stringify(planned.letter));
-  const when = dispatchTime(Date.now(), a);
-  provider(env);
+  const key = idempotency(a.idempotency_key);
+  const plan = await planSend(env, box, op, a);
+  const { planned, recipients, units } = plan;
   if (dry) {
-    const options = await mailboxIdentities(env, c.user, box);
-    if (!options.some((i) => !planned.letter.from || i.from === planned.letter.from))
-      throw new Problem(403, "Mailbox has no matching sending identity");
+    const when = dispatchTime(Date.now(), a);
     if (a.attachments !== undefined) await referencedFiles(env, c, box, null, a.attachments);
-    const hold = await sendDecision(env, c.grant, box, [
-      ...outgoing.to,
-      ...outgoing.cc,
-      ...outgoing.bcc,
-    ]);
-    return { would_send: !hold, would_hold: !!hold, units, due_ms: when };
+    const hold = await sendDecision(env, c.grant, box, recipients);
+    return {
+      would_send: !hold,
+      would_hold: !!hold,
+      units,
+      due_ms: when,
+      ...(await sendWarnings(env, box, plan, a.include_signature)),
+    };
   }
   const id = await reserve(env, c, box, {
     key,
@@ -168,7 +205,8 @@ export async function writeMail(
     .bind(id, c.user.id, box)
     .first();
   if (prior) return outbox(env, c.user, box, id);
-  await sendDecision(env, c.grant, box, [...outgoing.to, ...outgoing.cc, ...outgoing.bcc]);
+  const warnings = await sendWarnings(env, box, plan, a.include_signature);
+  await sendDecision(env, c.grant, box, recipients);
   if (a.attachments !== undefined)
     planned.letter.files = await referencedFiles(env, c, box, id, a.attachments);
   await saveDraft(env, c.user, box, undefined, {
@@ -177,7 +215,19 @@ export async function writeMail(
     parent: planned.parent,
     mode: planned.mode,
   });
-  return submitDraft(env, c.user, box, id, { ...a, revision: 1 }, agent);
+  try {
+    return {
+      ...(await submitDraft(env, c.user, box, id, { ...a, revision: 1 }, agent)),
+      ...warnings,
+    };
+  } catch (error) {
+    await env.DB.prepare(
+      "DELETE FROM drafts WHERE id=? AND actor=? AND mailbox_id=? AND revision=1 AND NOT EXISTS(SELECT 1 FROM outbox WHERE id=?)",
+    )
+      .bind(id, c.user.id, box, id)
+      .run();
+    throw error;
+  }
 }
 export async function agentRule(
   env: Bindings,
@@ -196,7 +246,10 @@ export async function agentRule(
     revision: a.revision ?? 0,
     scope: "mailbox",
     dry_run: dry || op === "rule_test",
-    ...(op === "rule_delete" ? { enabled: false } : {}),
+    ...(["rule_delete", "rule_disable"].includes(op) ? { enabled: false } : {}),
   };
-  return ruleChange(env, c.user, box, id, edit, { credential: c });
+  return ruleChange(env, c.user, box, id, edit, {
+    credential: c,
+    operation: op === "rule_delete" ? "rule_disable" : op,
+  });
 }

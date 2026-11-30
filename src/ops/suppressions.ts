@@ -40,13 +40,31 @@ async function provider(env: Bindings, path: string, method = "GET") {
   if (!response.ok) throw new Problem(503, "Cloudflare could not complete the suppression request");
   return response;
 }
+async function observedFailures(env: Bindings, domain: string) {
+  return (
+    await env.DB.prepare(`SELECT recipient AS email,kind,reason,at FROM delivery_event_details
+   WHERE provider='cloudflare' AND domain=? AND kind IN ('bounced','failed','rejected')
+   ORDER BY at DESC LIMIT 25`)
+      .bind(domain)
+      .all()
+  ).results;
+}
 export async function suppressionList(env: Bindings, u: User, url: URL) {
   administrator(u);
   const available = domains(env),
     domain = url.searchParams.get("domain") ?? available[0];
-  if (!domain || !env.SUPPRESSION_API_TOKEN || !env.MAIL_ACCOUNT_ID)
-    return { available: false, domains: available, items: [], next: null };
-  if (!available.includes(domain)) throw new Problem(403, "Choose an instance sending domain");
+  if (!domain)
+    return { available: false, domains: available, items: [], next: null, observed_bounces: [] };
+  if (!env.SUPPRESSION_API_TOKEN || !env.MAIL_ACCOUNT_ID)
+    return {
+      available: false,
+      domains: available,
+      items: [],
+      next: null,
+      observed_bounces: await observedFailures(env, domain),
+    };
+  if (!available.includes(domain))
+    throw new Problem(403, "Choose an instance sending domain: " + available.join(", "));
   const params = new URLSearchParams({
     scope_type: "sending_domain",
     scope_value: domain,
@@ -66,6 +84,7 @@ export async function suppressionList(env: Bindings, u: User, url: URL) {
     domains: available,
     items: data.result.filter((r) => r.scope.type === "sending_domain" && r.scope.value === domain),
     next: data.result_info.next_cursor ?? null,
+    observed_bounces: cursor ? [] : await observedFailures(env, domain),
   };
 }
 export async function removeSuppression(env: Bindings, u: User, a: Record<string, unknown>) {

@@ -1,10 +1,11 @@
 import { claimDraftRequest, finishDraftRequest } from "../ops/draft-requests";
-import { drafts, threadDrafts } from "../ops/drafts";
+import { drafts } from "../ops/drafts";
 import { directory } from "./directory";
 import { addDestination } from "./destinations";
 import { destinations } from "../ops/destinations";
 import { addressSettings, disposable } from "../ops/disposable";
-import { writesOn, operatingLimits } from "../ops/budgets";
+import { mailboxTool, isMailboxTool } from "./mailbox-tools";
+import { writesOn, sendingQuota } from "../ops/budgets";
 import { operations } from "../ops/operations";
 import { suppressionList } from "../ops/suppressions";
 import { library, saveLibrary } from "../ops/composer-library";
@@ -42,14 +43,25 @@ function webhookOperation(
     : changeHook(env, { user: c.user, credential: c }, box, name.slice(8), args, dry);
 }
 async function scopedBox(env: Bindings, c: Credential, raw: unknown) {
-  const box = requireValue(raw, 26);
-  if (c.boxes && !c.boxes.includes(box)) throw new Problem(403, "Mailbox outside grant");
-  if (
-    !(await env.DB.prepare("SELECT b.id " + mailboxAccess + " AND b.id=?")
-      .bind(c.user.id, box)
-      .first())
+  if (typeof raw !== "string") throw new Problem(400, "Choose a mailbox by address or ID");
+  const input = raw.trim();
+  let key = input.toUpperCase();
+  if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(key)) {
+    try {
+      key = address(input).canonical;
+    } catch {
+      throw new Problem(400, "Choose a mailbox by address or ID");
+    }
+  }
+  const box = await env.DB.prepare(
+    "SELECT b.id " +
+      mailboxAccess +
+      " AND (b.id=? OR b.id=(SELECT mailbox_id FROM addresses WHERE canonical=?))",
   )
-    throw new Problem(404, "Mailbox unavailable");
+    .bind(c.user.id, key, key)
+    .first<string>("id");
+  if (!box) throw new Problem(404, "Mailbox unavailable");
+  if (c.boxes && !c.boxes.includes(box)) throw new Problem(403, "Mailbox outside grant");
   return box;
 }
 async function messagePage(
@@ -65,6 +77,12 @@ async function messagePage(
   return {
     ...m,
     body: m.body.slice(offset, offset + 32768),
+    ...(m.protection === "pgp"
+      ? { protection_note: "OpenPGP ciphertext. Decrypt in the browser with your private key." }
+      : {}),
+    ...(m.protectedMail
+      ? { protection_note: "The notification contains only a password-protected content link." }
+      : {}),
     next_offset: offset + 32768 < m.body.length ? offset + 32768 : null,
   };
 }
@@ -107,6 +125,7 @@ export async function executeOperation(
   }
   const box = op.mailbox ? await scopedBox(env, c, args.mailbox) : "";
   const preview = dry || args.dry_run === true;
+  if (isMailboxTool(name)) return mailboxTool(env, c, box, name, args, preview);
   if (name.startsWith("webhook_")) return webhookOperation(env, c, box, name, args, preview);
   if (name === "upload_create") return createUpload(env, c, box, args, preview);
   if (name === "thread_get") return threadGet(env, box, args);
@@ -132,9 +151,13 @@ function draftOperation(
     case "draft_request_finish":
       return finishDraftRequest(env, c, box, args, dry);
     case "draft_list":
-      return args.thread === undefined
-        ? drafts(env, c.user, box)
-        : threadDrafts(env, c.user, box, requireValue(args.thread, 26));
+      return drafts(
+        env,
+        c.user,
+        box,
+        undefined,
+        args.thread === undefined ? undefined : requireValue(args.thread, 26),
+      );
     default:
       return writeMail(env, c, box, name, args, dry);
   }
@@ -149,7 +172,11 @@ function otherOperation(
 ) {
   if (name === "egress_destination_list") return destinations(env, c.user, box);
   if (name === "egress_destination_add") return addDestination(env, c, box, args.address, preview);
-  if (/^(user_|domain_|settings_|grant_|token_(?:list|revoke)$|mailbox_create$)/.test(name))
+  if (
+    /^(user_|domain_|settings_|grant_|token_(?:list|revoke)$|mailbox_(?:create|delete)$|identity_create$|audit_instance_list$)/.test(
+      name,
+    )
+  )
     return directory(env, c, name, args, preview);
   if (name === "address_list_disposable") return addressSettings(env, c.user, box);
   if (name.startsWith("address_"))
@@ -161,6 +188,19 @@ function otherOperation(
       c,
       preview,
     );
+  if (name.startsWith("contact_group_")) {
+    if (name.endsWith("_list")) return library(env, c.user, box, "", "groups");
+    return saveLibrary(
+      env,
+      c.user,
+      box,
+      { ...args, action: name.slice("contact_".length) },
+      c,
+      preview,
+    );
+  }
+  if (name === "contact_save" && "group" in args)
+    throw new Problem(400, "Use contact_group_save to update group membership");
   if (name.startsWith("contact_") || name.startsWith("template_")) {
     if (name.endsWith("_list"))
       return library(
@@ -203,14 +243,6 @@ async function basicOperation(
   if (["send_quota_get", "metrics_summary", "suppression_list"].includes(name))
     return telemetry(env, c, name, args);
   switch (name) {
-    case "label_list":
-      return (
-        await env.DB.prepare(
-          "SELECT label,count(*) count FROM message_labels WHERE mailbox_id=? GROUP BY label ORDER BY label LIMIT 300",
-        )
-          .bind(box)
-          .all()
-      ).results;
     case "identity_list":
       return agentIdentities(env, c, box);
     case "whoami":
@@ -260,7 +292,7 @@ async function basicOperation(
 function telemetry(env: Bindings, c: Credential, name: string, args: Record<string, unknown>) {
   if (c.boxes !== null) throw new Problem(403, "An instance-wide administrator grant is required");
   if (name === "metrics_summary") return operations(env, c.user);
-  if (name === "send_quota_get") return operatingLimits(env, c.user);
+  if (name === "send_quota_get") return sendingQuota(env, c.user);
   const url = new URL(c.audience);
   for (const key of ["domain", "cursor"])
     if (typeof args[key] === "string") url.searchParams.set(key, args[key]);

@@ -1,4 +1,4 @@
-import { defaultSender } from "./identities";
+import { assignedSender } from "./identities";
 import { ulid } from "ulid";
 import { type Bindings } from "../env";
 import { address } from "../address";
@@ -53,7 +53,8 @@ export async function vacationReply(
   } catch {
     return [];
   }
-  if (mode === "cloudflare" && !defaultSender(env, mailbox)) return [];
+  const sender = mode === "cloudflare" ? await assignedSender(env, box, mailbox) : mailbox;
+  if (!sender) return [];
   const id = ulid(),
     base = to.local.split("+")[0].toLowerCase() + "@" + to.host;
   // Reserve once per sender across all vacation rules and alias receipts, in the same transaction as the work item.
@@ -90,7 +91,7 @@ export async function vacationReply(
    SELECT r.id,r.mailbox_id,?,?,?,?,json_set(?,'$.agent_grant',dg.grant_id,'$.agent_origin',dg.audience),r.message_id,1,'held',?,? FROM vacation_replies r LEFT JOIN delegated_rules dg ON dg.rule_id=r.rule_id AND dg.revision=r.revision WHERE r.id=?`).bind(
       v.owner,
       mode,
-      mode === "cloudflare" ? defaultSender(env, mailbox) || "" : mailbox,
+      sender || "",
       mailbox,
       letter,
       now,

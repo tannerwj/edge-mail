@@ -17,12 +17,17 @@ export async function domainStatus(env: Bindings, user: Principal, id: string) {
     .bind(id)
     .first<string>("name");
   if (!domain) throw new Problem(404, "Domain unavailable");
-  const [mx, records, policy, ip4, ip6] = await Promise.all([
+  return inspectDomain(env, domain, id);
+}
+export async function inspectDomain(env: Bindings, domain: string, id: string | null) {
+  const [mx, records, policy, ip4, ip6, routingDkim, sendingDkim] = await Promise.all([
     lookup(domain, "MX", 15),
     lookup(domain, "TXT", 16),
     lookup("_dmarc." + domain, "TXT", 16),
     lookup(domain, "A", 1),
     lookup(domain, "AAAA", 28),
+    lookup("cf2024-1._domainkey." + domain, "TXT", 16),
+    lookup("cf-bounce._domainkey." + domain, "TXT", 16),
   ]);
   const nullMX = mx.length === 1 && /^0\s+\.$/.test(mx[0]);
   const implicit = !mx.length && !!(ip4.length + ip6.length);
@@ -66,6 +71,9 @@ export async function domainStatus(env: Bindings, user: Principal, id: string) {
     apex: installation?.success && !!installation.data.zones?.some((zone) => zone.name === domain),
     worker: (installation?.success && installation.data.worker) || env.INSTALL_WORKER,
     domain,
+    dns: !!(mx.length + records.length + ip4.length + ip6.length),
+    routing_verified: exact?.checked || apex?.checked || null,
+    dkim: { routing: routingDkim.length > 0, sending: sendingDkim.length > 0 },
     state,
     mx,
     spf: records.map(txt).filter((r) => /^v=spf1(?:\s|$)/i.test(r)),

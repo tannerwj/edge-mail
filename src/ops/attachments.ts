@@ -64,7 +64,7 @@ async function parseParts(raw: R2ObjectBody) {
               content instanceof ArrayBuffer ? content : new Uint8Array(content).buffer,
               content.byteLength,
             ),
-        calendar: mime === "text/calendar" || /\.ics$/i.test(name),
+        calendar: ["text/calendar", "application/ics"].includes(mime) || /\.ics$/i.test(name),
       },
     };
   });

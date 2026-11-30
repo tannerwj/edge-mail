@@ -1,3 +1,4 @@
+import { ProtectedSent } from "./protected-sent";
 import { PgpMessage } from "./pgp-entry";
 import { Conversation } from "./conversation";
 import { Claim } from "./claim";
@@ -76,6 +77,9 @@ export function Reader({ box, id, view }: { box: Box; id: string; view: MailView
           </p>
         )}
         {m.conversation.length > 1 && <Conversation key={id} box={box} view={view} message={m} />}
+        {m.protectedMail && (
+          <ProtectedSent key={m.id} box={box.id} id={m.id} {...m.protectedMail} />
+        )}
         <MessageContent message={m} box={box} />
         {m.deliveryStatus.length > 0 && (
           <div aria-label="Delivery status">

@@ -1,3 +1,5 @@
+import { guard, liveWrite } from "../agents/audit";
+import type { Credential } from "../agents/grants";
 import { type Bindings, Problem } from "../env";
 import { address } from "../address";
 import { owner } from "./destinations";
@@ -22,9 +24,27 @@ export function mappings(
 }
 export const defaultSender = (env: Bindings, mailbox: string) =>
   mappings(env).find((m) => m.mailbox === mailbox.toLowerCase())?.from;
+export function configuredSender(env: Bindings, mailbox: string, shared?: string | null) {
+  return (
+    defaultSender(env, mailbox) ??
+    (shared && mappings(env).some((m) => m.from === shared) ? shared : undefined)
+  );
+}
+const activeAssignments = `SELECT sender FROM mailbox_sending_identities WHERE mailbox_id=?
+  AND sender IN (SELECT json_extract(value,'$.from') FROM json_each(?)) ORDER BY sender`;
+export async function assignedSender(env: Bindings, box: string, mailbox: string) {
+  return (
+    defaultSender(env, mailbox) ??
+    (await env.DB.prepare(activeAssignments + " LIMIT 1")
+      .bind(box, JSON.stringify(mappings(env)))
+      .first<string>("sender")) ??
+    undefined
+  );
+}
 export const captureMode = (env: Bindings) =>
   env.SEND_MODE === "capture" || env.PROBE_MODE === "capture";
 export async function senders(env: Bindings, box: string, mailbox: string) {
+  const configured = mappings(env);
   const available = captureMode(env)
     ? (
         await env.DB.prepare(
@@ -33,9 +53,14 @@ export async function senders(env: Bindings, box: string, mailbox: string) {
           .bind(box)
           .all<{ canonical: string }>()
       ).results.map((v) => v.canonical)
-    : mappings(env)
-        .filter((m) => m.mailbox === mailbox.toLowerCase())
-        .map((m) => m.from);
+    : [
+        ...configured.filter((m) => m.mailbox === mailbox.toLowerCase()).map((m) => m.from),
+        ...(
+          await env.DB.prepare(activeAssignments)
+            .bind(box, JSON.stringify(configured))
+            .all<{ sender: string }>()
+        ).results.map((m) => m.sender),
+      ];
   const rows = (
     await env.DB.prepare("SELECT address,signature FROM identity_signatures WHERE mailbox_id=?")
       .bind(box)
@@ -60,6 +85,8 @@ export async function saveSignature(
   user: User,
   box: string,
   a: Record<string, unknown>,
+  c?: Credential,
+  dry = false,
 ) {
   await owner(env, user, box);
   const mailbox = await env.DB.prepare("SELECT address FROM mailboxes WHERE id=?")
@@ -73,11 +100,22 @@ export async function saveSignature(
   )
     throw new Problem(400, "Choose an identity and a signature up to 4,096 characters");
   const choice = await chooseIdentity(env, box, mailbox, a.from);
-  await env.DB.prepare(
-    "INSERT INTO identity_signatures VALUES(?,?,?) ON CONFLICT(mailbox_id,address) DO UPDATE SET signature=excluded.signature",
+  if (
+    c &&
+    !(await env.DB.prepare(liveWrite)
+      .bind(...guard(c, box))
+      .first())
   )
-    .bind(box, choice.from, a.signature)
+    throw new Problem(403, "Mailbox write grant required");
+  if (dry) return { would_save: true, from: choice.from };
+  const result = await env.DB.prepare(
+    "INSERT INTO identity_signatures SELECT ?,?,? WHERE " +
+      (c ? "EXISTS(" + liveWrite + ")" : "true") +
+      " ON CONFLICT(mailbox_id,address) DO UPDATE SET signature=excluded.signature",
+  )
+    .bind(box, choice.from, a.signature, ...(c ? guard(c, box) : []))
     .run();
+  if (!result.meta.changes) throw new Problem(409, "Sending identity permission changed");
   return { from: choice.from, signature: a.signature };
 }
 

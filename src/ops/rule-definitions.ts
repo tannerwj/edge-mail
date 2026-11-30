@@ -51,8 +51,21 @@ export type Rule = {
 };
 export function definition(input: unknown) {
   const data = doc.safeParse(input);
-  if (!data.success)
-    throw new Problem(400, "Provide a name, condition and up to eight organization actions");
+  if (!data.success) {
+    const issue = data.error.issues[0];
+    const field = issue.path?.[0];
+    if (field === "actions")
+      throw new Problem(
+        400,
+        issue.path?.length === 1
+          ? "Provide one to eight rule actions"
+          : "Invalid rule action at position " + (Number(issue.path?.[1]) + 1),
+      );
+    throw new Problem(
+      400,
+      field ? "Invalid rule field: " + String(field) : "Provide a rule document",
+    );
+  }
   try {
     compileCondition(data.data.condition);
   } catch (e) {

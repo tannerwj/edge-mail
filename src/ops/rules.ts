@@ -19,6 +19,7 @@ import { type Bindings, type Principal, Problem } from "../env";
 import { compileCondition } from "../rule-matcher";
 import { human, mailboxAccess } from "./access";
 import {
+  latest,
   effective,
   authorized,
   definition,
@@ -169,8 +170,9 @@ function ruleJournal(
   box: string,
   ruleId: string,
   revision: number,
-  audit: string,
+  journal: { id: string; operation?: string },
 ) {
+  const { id: audit, operation: op = "rule_upsert" } = journal;
   return credential
     ? [
         env.DB.prepare(
@@ -185,8 +187,11 @@ function ruleJournal(
           audit,
         ),
         env.DB.prepare(
-          "INSERT INTO agent_audit SELECT audit_id,grant_id,actor,mailbox_id,'rule_upsert',?,1 FROM delegated_rules WHERE audit_id=?",
-        ).bind(Date.now(), audit),
+          "INSERT INTO agent_audit SELECT audit_id,grant_id,actor,mailbox_id,?,?,1 FROM delegated_rules WHERE audit_id=?",
+        ).bind(op, Date.now(), audit),
+        env.DB.prepare(
+          "INSERT INTO agent_audit_targets SELECT id,?,? FROM agent_audit WHERE id=?",
+        ).bind(ruleId, ruleId, audit),
         egressNotice(env, audit),
       ]
     : [];
@@ -241,7 +246,12 @@ async function checkRulePolicy(
     edit.dry,
   );
 }
-type RuleContext = { credential?: Credential; reverses?: string; review?: string };
+type RuleContext = {
+  credential?: Credential;
+  reverses?: string;
+  review?: string;
+  operation?: string;
+};
 async function save(
   env: Bindings,
   p: Principal,
@@ -260,6 +270,15 @@ async function save(
   if (revision !== input.revision)
     throw new Problem(409, "Rule has changed. Reload it before saving.");
   const doc = await editedDefinition(env, old, input);
+  if (
+    !id &&
+    doc.enabled &&
+    (await env.DB.prepare(`SELECT 1 FROM rule_versions v
+    WHERE v.scope=? AND v.scope_id=? AND v.document=? AND ${latest} LIMIT 1`)
+      .bind(scope, scopeId, JSON.stringify(doc))
+      .first())
+  )
+    throw new Problem(409, "An identical enabled rule already exists");
   await validateForward(env, p, box, scope, doc);
   const proposal =
     credential &&
@@ -307,7 +326,8 @@ async function persistRule(
   const insert =
     env.DB.prepare(`INSERT INTO rule_versions(rule_id,revision,scope,scope_id,owner,editor,document,at)
     SELECT ?,?,?,?,?,?,?,? FROM (SELECT ? AS owner,? AS scope,? AS scope_id) v WHERE ${authorized} AND (SELECT coalesce(max(revision),0) FROM rule_versions WHERE rule_id=?)=?
-    AND (? > 0 OR (SELECT count(DISTINCT rule_id) FROM rule_versions WHERE scope=? AND scope_id=?)<24) ${credential ? "AND EXISTS(" + liveWrite + ")" : ""} ${context?.review ? "AND " + pendingReview : ""}`).bind(
+    AND (? > 0 OR (SELECT count(DISTINCT rule_id) FROM rule_versions WHERE scope=? AND scope_id=?)<24)
+    AND (? > 0 OR NOT EXISTS(SELECT 1 FROM rule_versions v WHERE v.scope=? AND v.scope_id=? AND v.document=? AND json_extract(v.document,'$.enabled')=1 AND ${latest})) ${credential ? "AND EXISTS(" + liveWrite + ")" : ""} ${context?.review ? "AND " + pendingReview : ""}`).bind(
       ruleId,
       revision + 1,
       scope,
@@ -324,10 +344,17 @@ async function persistRule(
       revision,
       scope,
       scopeId,
+      revision,
+      scope,
+      scopeId,
+      JSON.stringify(doc),
       ...(credential ? guard(credential, box) : []),
       ...(context?.review && credential ? [context.review, actor, credential.grant, box] : []),
     );
-  const journal = ruleJournal(env, credential, box, ruleId, revision + 1, audit);
+  const journal = ruleJournal(env, credential, box, ruleId, revision + 1, {
+    id: audit,
+    operation: context?.operation,
+  });
   const reverse = context?.reverses
     ? [
         env.DB.prepare(

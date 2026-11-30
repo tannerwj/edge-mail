@@ -137,6 +137,8 @@ export async function prepareGrant(
   if (!validated.success)
     throw new Problem(400, "Choose scopes, mailboxes and a duration of 1 to 90 days");
   const v = validated.data;
+  if (parent && v.scopes.includes("admin"))
+    throw new Problem(403, "Admin scope can only be issued by a signed-in administrator");
   if (v.scopes.includes("admin") && user.role === "member")
     throw new Problem(403, "Administrator required");
   if (
@@ -159,7 +161,8 @@ export async function prepareGrant(
   }
   const id = ulid(),
     now = Date.now();
-  const expires = Math.min(now + v.days * 86400000, parent?.expires ?? Infinity);
+  const requested_expires = now + v.days * 86400000;
+  const expires = Math.min(requested_expires, parent?.expires ?? Infinity);
   const insert = env.DB.prepare(
     "INSERT INTO agent_grants(id,actor,parent,name,scopes,boxes,audience,expires,created) SELECT ?,id,?,?,?,?,?,?,? FROM users WHERE id=? AND disabled_at IS NULL",
   ).bind(
@@ -173,7 +176,7 @@ export async function prepareGrant(
     now,
     user.id,
   );
-  return { id, expires, insert, policy: storePolicy(env, id, v.policy) };
+  return { id, expires, requested_expires, insert, policy: storePolicy(env, id, v.policy) };
 }
 export async function issueToken(
   env: Bindings,
@@ -182,7 +185,13 @@ export async function issueToken(
   data: unknown,
   parent?: Credential,
 ) {
-  const { id, expires, insert, policy } = await prepareGrant(env, user, origin, data, parent);
+  const { id, expires, requested_expires, insert, policy } = await prepareGrant(
+    env,
+    user,
+    origin,
+    data,
+    parent,
+  );
   const token = "em_" + randomBytes(32).toString("base64url");
   await env.DB.batch([
     insert,
@@ -193,7 +202,7 @@ export async function issueToken(
       expires,
     ),
   ]);
-  return { id, token, expires };
+  return { id, token, expires, requested_expires, capped_by_parent: expires < requested_expires };
 }
 export async function myGrants(env: Bindings, user: User) {
   return (

@@ -1,11 +1,41 @@
 import type { Entry } from "./catalog";
 const operations: [string, string, string[]][] = [
-  ["domain_list", "List receiving domains", []],
+  [
+    "identity_create",
+    "Assign a Worker-approved sending address to a mailbox. Replies go to that mailbox.",
+    ["mailbox", "from"],
+  ],
+  ["domain_list", "List receiving domains with observed wiring state", []],
+  ["domain_status", "Refresh public DNS and routing status for a receiving domain", ["name"]],
+  [
+    "domain_remove",
+    "Remove a domain after removing its mailboxes. Requires confirm equal to name",
+    ["name", "confirm"],
+  ],
+  [
+    "mailbox_delete",
+    "Remove an empty mailbox. Requires confirm equal to the mailbox ID",
+    ["mailbox", "confirm"],
+  ],
+  [
+    "user_remove",
+    "Revoke a sign-in, transfer ownership and cancel queued mail",
+    ["email", "confirm"],
+  ],
+  ["audit_instance_list", "List this actor’s directory operations and targets", []],
   ["user_list", "List instance members and sign-in addresses", []],
   ["settings_get", "Inspect delivery settings and budgets", []],
   ["domain_add", "Add a receiving domain to the directory", ["name"]],
-  ["user_add", "Add a member sign-in address", ["email"]],
-  ["mailbox_create", "Create a mailbox in a configured domain", ["address", "name"]],
+  [
+    "user_add",
+    "Add a member sign-in address and optionally give mailbox access",
+    ["email", "mailbox", "member_role"],
+  ],
+  [
+    "mailbox_create",
+    "Create a mailbox in a configured domain",
+    ["address", "name", "member", "member_role"],
+  ],
   ["grant_list", "List descendant grants", []],
   ["token_list", "List delegated API token grants", []],
   ["grant_revoke", "Revoke a descendant grant and its children", ["id"]],
@@ -13,7 +43,7 @@ const operations: [string, string, string[]][] = [
 ];
 export const directoryCatalog: Entry[] = [
   ...operations.map(([name, description, fields]) => {
-    const write = /_(add|create|revoke)$/.test(name);
+    const write = /_(add|create|revoke|delete|remove)$/.test(name);
     return {
       name,
       description,

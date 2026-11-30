@@ -3,6 +3,7 @@ import { mcp } from "./mcp";
 import { Problem, type Bindings } from "../env";
 import { readJson } from "../request-json";
 import { agentScopes, authenticateAgent, permits } from "./grants";
+import { operationFields, requiredFields } from "./operation-info";
 import { catalog } from "./catalog";
 import { executeOperation } from "./operations";
 
@@ -39,7 +40,8 @@ export async function agentHttp(req: Request, env: Bindings, url: URL) {
                     "application/json": {
                       schema: {
                         type: "object",
-                        properties: Object.fromEntries(op.fields.map((k) => [k, {}])),
+                        properties: operationFields(op),
+                        required: requiredFields(op),
                       },
                     },
                   },

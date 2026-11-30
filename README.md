@@ -17,6 +17,8 @@ You need an active Cloudflare domain, Zero Trust with a working sign-in method, 
 - Read across mailboxes or by domain. Search, label, snooze, or assign follow-up reminders.
 - Compose, reply, and forward in a dockable window. An open or minimized draft survives refresh. Paste screenshots, move recipients between To, Cc and Bcc, schedule delivery, or undo a send or discard.
 - Give someone read or edit access to a shared mailbox. Drafts and Bcc stay private to the author.
+- Review calendar invitations, RSVP, and download events directly from the reader. [Calendar guide](docs/USING.md#calendar-invitations)
+- Send password-protected text with a link that expires or can be revoked from Sent. [Protected mail guide](docs/USING.md#send-a-password-protected-message)
 - Encrypt individual messages with OpenPGP and decrypt them locally in your browser. [OpenPGP guide](docs/USING.md#send-and-read-openpgp-mail)
 - Inspect the original message and delivery details, download attachments on a separate hostname, and export your mail.
 

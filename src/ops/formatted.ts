@@ -103,10 +103,10 @@ const rules: sanitize.IOptions = {
   },
   nestingLimit: 80,
 };
-const helper = `const report=()=>parent.postMessage({kind:"mail-height",height:document.body.scrollHeight}, window.mailParent);
-new ResizeObserver(report).observe(document.body);report();
-document.addEventListener("click",e=>{const a=e.target.closest("a");if(!a)return;e.preventDefault();const href=a.getAttribute("data-mail-url");if(href)parent.postMessage({kind:"mail-link",href},window.mailParent)});
-document.addEventListener("keydown",e=>{if(e.key==="Enter" && e.target.matches("a[data-mail-url]"))e.target.click()});`;
+// Install activation handlers before any untrusted body markup can become interactive.
+const helper = `document.addEventListener("click",e=>{const a=e.target instanceof Element && e.target.closest("a[data-mail-url]");if(!a)return;e.preventDefault();const href=a.getAttribute("data-mail-url");if(href)parent.postMessage({kind:"mail-link",href},window.mailParent)});
+document.addEventListener("keydown",e=>{if(e.key==="Enter" && e.target instanceof HTMLElement && e.target.matches("a[data-mail-url]"))e.target.click()});
+document.addEventListener("DOMContentLoaded",()=>{const report=()=>parent.postMessage({kind:"mail-height",height:document.body.scrollHeight},window.mailParent);new ResizeObserver(report).observe(document.body);report()},{once:true});`;
 export async function renderFormatted(
   env: Bindings,
   token: string,
@@ -132,6 +132,6 @@ export async function renderFormatted(
   const page =
     method === "HEAD"
       ? null
-      : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;margin:0;overflow-wrap:anywhere}a[role=link]{color:LinkText;text-decoration:underline;cursor:pointer}table,img{max-width:100%}img{height:auto}pre{white-space:pre-wrap}</style></head><body>${clean}<script nonce="${nonce}">window.mailParent=${JSON.stringify(app)};${helper}</script></body></html>`;
+      : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;margin:0;overflow-wrap:anywhere}a[role=link]{color:LinkText;text-decoration:underline;cursor:pointer}table,img{max-width:100%}img{height:auto}pre{white-space:pre-wrap}</style><script nonce="${nonce}">window.mailParent=${JSON.stringify(app)};${helper}</script></head><body>${clean}</body></html>`;
   return new Response(page, { headers });
 }

@@ -87,7 +87,7 @@ async function restoredRow(env: Env, table: string, row: Data) {
   if (!cols.every((c) => /^[a-z_]+$/.test(c))) throw Error("Invalid column");
   const insert = env.DB.prepare(
     "INSERT " +
-      (["reconciliation", "outbox_control", "instance_policy"].includes(table)
+      (["reconciliation", "outbox_control", "instance_policy", "mailbox_labels"].includes(table)
         ? "OR REPLACE "
         : "") +
       "INTO " +

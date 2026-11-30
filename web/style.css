@@ -4228,3 +4228,42 @@ a.queue-row:focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.invite-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.invite-title,
+.invite-actions,
+.invite-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.invite-title h3 {
+  margin: 0;
+  min-width: 0;
+}
+.invite-card dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 10px;
+  margin: 0;
+}
+.invite-card dd {
+  margin: 0;
+}
+.invite-actions button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.compose-encryption {
+  display: flex;
+  gap: 2px;
+}

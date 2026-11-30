@@ -1,110 +1,287 @@
-import { CalendarReply } from "./calendar-reply";
-import ICAL from "ical.js";
-import { useQuery } from "@tanstack/react-query";
+import { CalendarDays } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as z from "zod/mini";
-import { api } from "./api";
-import { isolatedFileLink } from "./file-links";
 import { useState } from "react";
-type Component = InstanceType<typeof ICAL.Component>;
-function label(event: Component, name: string) {
-  const value = event.getFirstPropertyValue(name);
-  return typeof value === "string" ? value.slice(0, 512) : "";
+import { api } from "./api";
+
+const time = z.nullable(z.object({ value: z.string(), zone: z.string() }));
+const answer = z.enum(["ACCEPTED", "TENTATIVE", "DECLINED"]);
+const card = z.object({
+  index: z.number(),
+  title: z.string(),
+  start: time,
+  end: time,
+  location: z.string(),
+  organizer: z.string(),
+  organizerName: z.string(),
+  rule: z.string(),
+  occurrence: z.boolean(),
+  cancelled: z.boolean(),
+  updated: z.boolean(),
+  canRespond: z.boolean(),
+  answer: z.union([answer, z.literal("")]),
+  delivery: z.string(),
+});
+const response = z.object({ events: z.array(card) });
+const labels = { ACCEPTED: "Accept", TENTATIVE: "Tentative", DECLINED: "Decline" } as const;
+const state = { ACCEPTED: "Accepted", TENTATIVE: "Tentative", DECLINED: "Declined" } as const;
+const pending = (status: string) => ["held", "claimed", "deferred"].includes(status);
+
+function formatDate(value: NonNullable<z.infer<typeof time>>) {
+  const allDay = value.value.length === 10;
+  const date = new Date(value.value);
+  const floating = value.value.length === 19;
+  const format = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    ...(!allDay ? { timeStyle: "short" } : { timeZone: "UTC" }),
+    ...(floating && value.zone ? { timeZone: "UTC" } : {}),
+  });
+  const instant = floating && value.zone ? new Date(value.value + "Z") : date;
+  return format.format(instant) + (allDay ? " (all day)" : value.zone ? " " + value.zone : "");
 }
-function time(event: Component, name: string) {
-  const property = event.getFirstProperty(name);
-  if (!property) return "";
-  // Show the sender's wall clock. Reading jCal avoids expanding recurrences or applying an unknown timezone.
-  const value: unknown = property.toJSON()[3];
-  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\dZ?)?$/.test(value))
-    throw Error("Invalid event time");
-  const instant = value.length === 10 ? value + "T00:00:00Z" : value.replace(/Z?$/, "Z");
-  if (
-    !Number.isFinite(Date.parse(instant)) ||
-    new Date(instant).toISOString().slice(0, 19) !== instant.slice(0, 19)
-  )
-    throw Error("Invalid event time");
-  if (value.length === 10) return value + " (all day)";
-  const zone = property.getParameter("tzid");
+const units: Record<string, string> = {
+  DAILY: "day",
+  WEEKLY: "week",
+  MONTHLY: "month",
+  YEARLY: "year",
+  HOURLY: "hour",
+  MINUTELY: "minute",
+  SECONDLY: "second",
+};
+const days: Record<string, string> = {
+  MO: "Monday",
+  TU: "Tuesday",
+  WE: "Wednesday",
+  TH: "Thursday",
+  FR: "Friday",
+  SA: "Saturday",
+  SU: "Sunday",
+};
+const ordinals: Record<string, string> = {
+  "1": "first",
+  "2": "second",
+  "3": "third",
+  "4": "fourth",
+  "5": "fifth",
+  "-1": "last",
+  "-2": "second-to-last",
+  "-3": "third-to-last",
+};
+function ruleSummary(value: string) {
+  const rule = new URLSearchParams(value.replaceAll(";", "&"));
+  const unit = units[rule.get("FREQ") || ""];
+  if (!unit) return "Recurring event";
+  const interval = Number(rule.get("INTERVAL") || 1);
+  const week = rule
+    .get("BYDAY")
+    ?.split(",")
+    .map((entry) => {
+      const number = entry.slice(0, -2);
+      return (number ? (ordinals[number] || number) + " " : "") + (days[entry.slice(-2)] || entry);
+    });
+  const positions = rule
+    .get("BYSETPOS")
+    ?.split(",")
+    .map((position) => ordinals[position] || position);
+  const monthDay = rule.get("BYMONTHDAY"),
+    count = rule.get("COUNT"),
+    until = rule.get("UNTIL");
+  const months = rule
+    .get("BYMONTH")
+    ?.split(",")
+    .map((month) => {
+      const index = Number(month);
+      return index >= 1 && index <= 12
+        ? new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }).format(
+            Date.UTC(2024, index - 1, 1),
+          )
+        : month;
+    });
   return (
-    value.replace("T", " ").replace(/Z$/, "") +
-    (value.endsWith("Z")
-      ? " UTC"
-      : typeof zone === "string"
-        ? " " + zone.slice(0, 100)
-        : " (local time)")
+    "Repeats every " +
+    (interval > 1 ? interval + " " + unit + "s" : unit) +
+    (positions?.length && week?.length
+      ? " on the " + positions.join(", ") + " matching day (" + week.join(", ") + ")"
+      : week?.length
+        ? " on " + week.join(", ")
+        : "") +
+    (monthDay ? " on day " + monthDay : "") +
+    (months?.length ? " in " + months.join(", ") : "") +
+    (count
+      ? " for " + count + " occurrences"
+      : until
+        ? " until " + until.slice(0, 8).replace(/^(....)(..)(..)$/, "$1-$2-$3")
+        : "")
   );
 }
-function preview(text: string) {
-  try {
-    const cal = ICAL.Component.fromString(text);
-    if (cal.name !== "vcalendar") throw Error();
-    const events = cal.getAllSubcomponents("vevent");
-    if (!events.length || events.length > 32) throw Error();
-    return {
-      method: label(cal, "method").toUpperCase(),
-      events: events.map((e) => ({
-        id: crypto.randomUUID(),
-        event: e,
-        title: label(e, "summary") || "Untitled event",
-        where: label(e, "location"),
-        start: time(e, "dtstart"),
-        end: time(e, "dtend"),
-        recurring: e.hasProperty("rrule"),
-      })),
-    };
-  } catch {
-    throw Error("This invitation could not be previewed. You can still download the original.");
-  }
+function inclusiveEnd(start: z.infer<typeof time>, end: z.infer<typeof time>) {
+  if (!end || start?.value.length !== 10 || end.value.length !== 10) return end;
+  const prior = new Date(Date.parse(end.value) - 86400000).toISOString().slice(0, 10);
+  return prior <= start.value ? null : { value: prior, zone: "" };
 }
-export default function Calendar({
+function InviteDetails({ event }: { event: z.infer<typeof card> }) {
+  const end = inclusiveEnd(event.start, event.end);
+  return (
+    <>
+      <dl>
+        {event.start && (
+          <>
+            <dt>When</dt>
+            <dd>
+              <time dateTime={event.start.value}>{formatDate(event.start)}</time>
+              {end && (
+                <>
+                  {" "}
+                  – <time dateTime={end.value}>{formatDate(end)}</time>
+                </>
+              )}
+            </dd>
+          </>
+        )}
+        {event.location && (
+          <>
+            <dt>Where</dt>
+            <dd>{event.location}</dd>
+          </>
+        )}
+        {event.organizer && (
+          <>
+            <dt>Organizer</dt>
+            <dd>
+              {event.organizerName ? event.organizerName + " · " : ""}
+              {event.organizer}
+            </dd>
+          </>
+        )}
+      </dl>
+      {event.occurrence ? (
+        <small>This occurrence only</small>
+      ) : (
+        event.rule && <small>{ruleSummary(event.rule)}</small>
+      )}
+    </>
+  );
+}
+function EventCard({
+  event,
   path,
-  box,
-  id,
+  part,
   edit,
+  queryKey,
 }: {
+  event: z.infer<typeof card>;
   path: string;
-  box: string;
-  id: string;
+  part: number;
   edit: boolean;
+  queryKey: readonly unknown[];
 }) {
-  const [exportError, setExportError] = useState("");
-  async function exportEvent() {
-    setExportError("");
+  const cache = useQueryClient();
+  const [error, setError] = useState("");
+  const send = useMutation({
+    mutationFn: (choice: z.infer<typeof answer>) =>
+      api(path, { part, index: event.index, answer: choice }),
+    onSuccess: () => cache.invalidateQueries({ queryKey }),
+  });
+  async function save() {
+    setError("");
     try {
-      const original = path.replace("/calendar/", "/attachments/");
-      location.assign(await isolatedFileLink(original));
-    } catch (error) {
-      setExportError(error instanceof Error ? error.message : "Calendar file unavailable");
+      const { calendar } = z
+        .object({ calendar: z.string() })
+        .parse(
+          await api(
+            path + "?" + new URLSearchParams({ part: String(part), export: String(event.index) }),
+          ),
+        );
+      const url = URL.createObjectURL(
+        new Blob([calendar], { type: "text/calendar;charset=UTF-8" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "event.ics";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError("Could not download the calendar event.");
     }
   }
-  const q = useQuery({
-    queryKey: ["calendar", path],
-    queryFn: async () =>
-      preview(z.object({ calendar: z.string() }).parse(await api(path)).calendar),
-  });
-  if (q.error) return <p role="alert">{q.error.message}</p>;
-  if (!q.data) return <p role="status">Reading invitation…</p>;
+  const decision = event.answer && state[event.answer];
   return (
-    <section aria-label="Calendar events">
-      {q.data.method === "CANCEL" && <p>Event cancellation</p>}
-      {q.data.method !== "CANCEL" && (
-        <button type="button" className="quiet" onClick={() => void exportEvent()}>
-          Add to calendar (.ics)
-        </button>
-      )}
-      {exportError && <p role="alert">{exportError}</p>}
-      {q.data.events.map((e) => (
-        <article key={e.id}>
-          <h3>{e.title}</h3>
-          {e.start && <p>Starts {e.start}</p>}
-          {e.end && <p>Ends {e.end}</p>}
-          {e.where && <p>{e.where}</p>}
-          {e.recurring && <p>Recurring event</p>}
-          {edit && q.data.method === "REQUEST" && (
-            <CalendarReply box={box} id={id} event={e.event} title={e.title} />
-          )}
-        </article>
-      ))}
-    </section>
+    <article className="invite-card" aria-label="Calendar invitation">
+      <div className="invite-title">
+        <CalendarDays size={18} aria-hidden="true" />
+        <h3>{event.title}</h3>
+      </div>
+      <InviteDetails event={event} />
+      <div className="invite-actions">
+        <strong role="status">
+          {event.cancelled
+            ? "Cancelled"
+            : event.updated
+              ? "Invitation updated"
+              : event.delivery === "uncertain"
+                ? "Delivery unconfirmed"
+                : pending(event.delivery)
+                  ? "Response queued"
+                  : decision || "Awaiting response"}
+        </strong>
+        {edit && event.canRespond && (
+          <div className="invite-choices">
+            {Object.entries(labels).map(([choice, label]) => (
+              <button
+                className="quiet"
+                type="button"
+                key={choice}
+                aria-pressed={event.answer === choice}
+                disabled={
+                  send.isPending || pending(event.delivery) || event.delivery === "uncertain"
+                }
+                onClick={() => send.mutate(answer.parse(choice))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {!event.cancelled && !event.updated && (
+          <button className="quiet" type="button" onClick={() => void save()}>
+            Add to calendar (.ics)
+          </button>
+        )}
+      </div>
+      {(error || send.error) && <p role="alert">{error || send.error?.message}</p>}
+    </article>
+  );
+}
+export default function Calendar({
+  box,
+  id,
+  part,
+  edit,
+}: {
+  box: string;
+  id: string;
+  part: number;
+  edit: boolean;
+}) {
+  const path = "mailboxes/" + box + "/calendar/" + id;
+  const queryKey = ["calendar", box, id, part] as const;
+  const q = useQuery({
+    queryKey,
+    queryFn: async () => response.parse(await api(path + "?part=" + part)),
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.events.some((event) => pending(event.delivery)) ? 1200 : false,
+  });
+  return (
+    q.data?.events.map((event) => (
+      <EventCard
+        key={event.index}
+        event={event}
+        path={path}
+        part={part}
+        edit={edit}
+        queryKey={queryKey}
+      />
+    )) || null
   );
 }

@@ -32,6 +32,7 @@ export async function moveDraft(
   if (source.parent)
     throw new Problem(409, "Replies stay in the mailbox that received the message.");
   const letter = validateLetter(source.content);
+  if (letter.protectedId) throw new Problem(409, "Protected drafts stay in their original mailbox");
   delete letter.from;
   // Keep an expiring owner record for uploaded files even when a transfer is interrupted.
   await env.DB.prepare(`INSERT INTO drafts(id,mailbox_id,actor,content,updated_at,discarded_until,revision)

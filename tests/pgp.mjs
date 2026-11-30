@@ -103,7 +103,12 @@ try {
   await page.reload();
   await page.getByText("Encrypted draft", { exact: true }).waitFor();
   await button("Send to capture").click();
-  await until(async () => (await json(sentPath + "/outbox/" + id)).state === "sent");
+  await until(async () => {
+    const item = await json(sentPath + "/outbox/" + id);
+    if (["deferred", "uncertain", "failed", "delivery_failed"].includes(item.state))
+      throw Error("PGP outbox did not deliver: " + JSON.stringify(item));
+    return item.state === "sent";
+  });
   const kept = await json(sentPath + "/messages/" + id);
   assert.equal(kept.protection, "pgp");
   assert.equal(kept.body, "OpenPGP-encrypted message");

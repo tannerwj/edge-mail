@@ -1,3 +1,4 @@
+import { sweepProtected } from "./ops/protected-mail";
 import { sweepDiscardedDrafts } from "./ops/compose-undo";
 import { sweepCapacity } from "./inbound-capacity";
 import { sweepPeople } from "./person-erasure";
@@ -35,6 +36,7 @@ export default {
       reconcile(env),
       sweepOutbox(env),
       sweepDiscardedDrafts(env),
+      sweepProtected(env),
       snapshot(env),
       sweepOffboarding(env),
       sweepPeople(env),

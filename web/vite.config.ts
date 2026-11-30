@@ -3,6 +3,11 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [tailwindcss()],
+  environments: {
+    client: {
+      build: { rolldownOptions: { input: { app: "index.html", protected: "protected.html" } } },
+    },
+  },
   build: {
     rolldownOptions: {
       output: {

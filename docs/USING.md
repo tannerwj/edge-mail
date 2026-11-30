@@ -54,6 +54,20 @@ A private reply draft appears in the original conversation. **Continue editing**
 
 Choose **Request a draft** in a conversation, or set a mailbox rule to request one for matching arrivals. The reader shows whether the request is waiting, in progress, ready, skipped, or failed. You can retry failed or skipped requests. Open **Review draft** to see all recipients, the text and attachments. Send or discard from the review, or continue editing in Compose. Send and discard use the existing undo actions.
 
+### MCP mailbox and delivery operations
+
+Pass a mailbox address, receiving alias, or mailbox ID wherever the operation takes a `mailbox`. Use `mailbox_list` to inspect the current grant's mailbox selection. `mail_send`, `mail_reply`, `mail_forward`, and `draft_send` require a stable `idempotency_key`. Reuse it only for the same request. `mail_reply` accepts a `to` override. `draft_update` merges supplied fields at the current revision, and `draft_list` always returns a `drafts` array with revisions.
+
+A program can make up to 25 calls with arguments up to 64 KiB per call. Await each write. The result includes per-call receipts even when a later operation fails. `thread_search` supports quoted text, `from:`, `to:`, `cc:`, `subject:`, `domain:`, `label:`, `in:` or `folder:`, `is:unread`, `has:attachment`, `before:`, `after:`, `older_than:`, `newer_than:`, and `larger:`. Pass the returned `next` value as `cursor` until it is null.
+
+`held` means a send is waiting for undo, its scheduled time, or human approval. `outbox_get` includes private recipient outcomes and provider reasons when available, and returns `delivery_failed` when a submitted message has a failed recipient. Shared Sent and `message_explain` continue to omit Bcc. Delivery to an address on an instance domain uses the normal local receipt path, even before public MX is set up. A disabled disposable address reports a local bounce. Results from an external recipient are separate provider observations.
+
+The sending domain may differ from the receiving domain. A Worker can use a dedicated sending subdomain, such as `mail-test.example.com`, while placing the receiving mailbox address in Reply-To. Inspect `settings_get.sending_identities` and `identity_list`. An unrestricted administrator can assign a Worker-approved From address with `identity_create`. The operator onboards and binds additional addresses using the installer. `send_quota_get` reports local reservations with per-user and per-mailbox usage. The optional provider account sample is timestamped and has a wider scope. `suppression_list` uses the sending domain and separates provider suppressions from observed bounces.
+
+`domain_status` refreshes DNS, MX and recorded routing evidence. `domain_add` flags domains outside the last refreshed account inventory. `user_add` can attach a mailbox by address or ID and gives sign-in steps. `mailbox_create` can grant access to an existing member. Use `audit_instance_list` for directory actions. Preview cleanup with `dry_run`. `mailbox_delete` requires an empty mailbox and confirmation of its ID, `domain_remove` requires no mailboxes and confirmation of its name, and `user_remove` offboards the confirmed sign-in while retaining historical records.
+
+Use `signature_set`, `vacation_set`, `label_create`, `label_delete`, and `contact_group_save` for mailbox setup. Labels persist after their last message is unlabelled. Use `rule_disable` to stop a rule and retain its history. Rules accept `not_contains` on supported fields. Set `require_encryption: true` to prevent an agent from sending plaintext. Use the browser to compose or decrypt OpenPGP or password-protected mail.
+
 ### Run an external draft worker
 
 1. Open **Settings → Agents & integrations**. Give the connector **Read mail** and **Save and edit drafts** for the selected mailbox. Use **Test connection** to check the token. The credential reads requests created under its sign-in, including the rules that person owns.
@@ -79,12 +93,17 @@ Under **Settings → Mail → Mail rules**, add one or more conditions and choos
 
 Use **Message actions** to mute a conversation or, as a mailbox owner, block a sender. Blocked senders go to Spam on future arrivals. **Contacts → Groups** in Compose lets you share a named address list with mailbox members and add its addresses to To or Bcc. Open a calendar invitation and choose **Add to calendar (.ics)** to download the original for your calendar app. The RSVP controls prepare a separate reply for review.
 
-
 In the reader, the top row holds filing, reminders, and **Message actions**. Open that last menu for delivery records, rule history, or printing. Attachment names and their preview and download controls appear below the message body. Settings pages offer direct jumps to their major groups, and **Find a setting** can take you straight to individual controls such as **Add mailbox**.
 
 An instance owner can rename the app and browser tab under **Settings → Preferences → Workspace name**.
 
 Choose **Addresses** to open the mailbox’s Addresses sidebar. Receiving aliases deliver to that mailbox. From addresses can be selected in Compose. Use a short note to remember what an address is for. In **Mailboxes & domains**, the directory can find the right mailbox by name, address or alias. Open the setup page for a domain to see the last observed inbound delivery and outgoing provider acceptance or local capture. Connecting a route with the CLI records the verified routing rules. Refresh DNS to refresh the observations. The DMARC section shows a published policy and whether the queried name has an aggregate report destination. The delivery reports screen shows data only after collection is enabled and authenticated reports arrive.
+
+## Calendar invitations
+
+Invites appear above their attachment row when the reader recognizes a calendar file. The card shows your local time, location, organizer, and RSVP state. All-day dates stay on their calendar day. A named timezone the browser and invite cannot resolve displays the sender's wall time and zone. The original file is still downloadable, including when the invite cannot be parsed.
+
+Choose **Accept**, **Tentative**, or **Decline** to send a reply from the invited sending address in the receiving mailbox. Action buttons require mailbox edit access and a matching configured sending address. A series response applies to the whole series. The card labels invitations that target a single occurrence. Later cancellation mail from the same sending address and organizer updates earlier invitations. **Add to calendar (.ics)** downloads a clean event or series file for your calendar app. Importing a file into a calendar is separate from sending an RSVP.
 
 ## Send and read OpenPGP mail
 
@@ -94,9 +113,15 @@ Select **Open encrypted message** in a PGP/MIME or inline OpenPGP message. Paste
 
 The browser keeps the private text, passphrase, and private key local. The server handles the encrypted MIME and the outer routing headers, including any subject an incoming sender left outside encryption. Outgoing encrypted messages use **Encrypted message** as their outer subject. Search and agents can use ordinary mail and the visible outer metadata of encrypted mail. The first send flow supports plain text and one recipient.
 
+## Send a password-protected message
+
+Start a new draft and choose **Protect with a password** beside Subject. Add a recipient, private subject and message, and a password of at least 12 characters. Choose **1 day**, **1 week**, or **1 month (30 days)**. Encrypt the draft, then send it. The recipient gets a generic notice with a link to the content hostname. Share a strong, unique password through a separate channel. This option supports one recipient and plain text.
+
+The recipient can open the link in a browser and enter the password without an Edge Mail account. The browser decrypts and displays the message. The server limits repeated unlock attempts. The link expires after the chosen interval, measured from outbound submission. To end access early, open the message in **Sent** and choose **Revoke link**. Expiry and revocation stop new downloads from Edge Mail. A recipient can retain a copy they already opened. [Threat model](../THREAT_MODEL.md#password-protected-expiring-mail)
+
 ## Send feedback to the project
 
-Choose the **Feedback** icon beside the Edge Mail logo from any screen. Pick a category and describe the problem or suggestion in 200 characters. You can add steps to reproduce it. The form can include the current screen and a recent request error status. **Review feedback** shows exactly what will be sent, including your installed version. Choose **Send privately** to share them with the Edge Mail maintainer. Their authorized coding agents can read reports and maintainer replies to investigate fixes. Leave mailbox contents, addresses and credentials out of both fields.
+Choose **Feedback** at the top right from any screen. Pick a category and describe the problem or suggestion in 200 characters. You can add steps to reproduce it. The form can include the current screen and a recent request error status. **Review feedback** shows exactly what will be sent, including your installed version. Choose **Send privately** to share them with the Edge Mail maintainer. Their authorized coding agents can read reports and maintainer replies to investigate fixes. Leave mailbox contents, addresses and credentials out of both fields.
 
 In **Your reports**, choose **Check for reply** for a status update, a private reply or a linked GitHub issue. Receipts live in the same browser profile under your sign-in. Clearing site data or rotating the installation's setup secret loses access to earlier replies. A failed send can be retried with the original receipt. You can also open a public issue on GitHub.
 

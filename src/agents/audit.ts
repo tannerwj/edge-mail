@@ -53,7 +53,10 @@ export function recordTriage(
 export async function auditList(env: Bindings, c: Credential, box: string) {
   return (
     await env.DB.prepare(
-      "SELECT id,op,at,affected,grant_id FROM agent_audit WHERE actor=? AND mailbox_id=? ORDER BY at DESC,id DESC LIMIT 100",
+      `SELECT a.id,a.op,a.at,a.affected,a.grant_id,a.actor,a.mailbox_id,t.target,t.object_id,
+          (SELECT json_group_array(message_id) FROM triage_undo WHERE audit_id=a.id) AS messages
+          FROM agent_audit a LEFT JOIN agent_audit_targets t ON t.audit_id=a.id
+          WHERE a.actor=? AND a.mailbox_id=? ORDER BY a.at DESC,a.id DESC LIMIT 100`,
     )
       .bind(c.user.id, box)
       .all()

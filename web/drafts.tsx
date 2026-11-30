@@ -1,4 +1,4 @@
-import { PgpDraftOption, ProtectedDraft } from "./pgp-entry";
+import { DraftEncryption, ProtectedDraft } from "./pgp-entry";
 import { WorkRow } from "./work-row";
 import { WorkFilter, useWorkFilter } from "./work-filter";
 import { SendingMailbox } from "./sending-mailbox";
@@ -260,8 +260,12 @@ function Editor({
     >
       <div className="composer">
         <div className="compose-fields" ref={filesRef} inert={submitting || moving}>
-          {content.pgp ? (
-            <ProtectedDraft to={content.to} from={content.from || identities.data?.[0]?.from} />
+          {content.pgp || content.protectedId ? (
+            <ProtectedDraft
+              password={!!content.protectedId}
+              to={content.to}
+              from={content.from || identities.data?.[0]?.from}
+            />
           ) : (
             <>
               <DraftEnvelope
@@ -273,15 +277,13 @@ function Editor({
                   <SendingMailbox {...{ box, draft, controls, editor, uploading, setMoving }} />
                 }
                 encryption={
-                  !draft.parent &&
-                  box.send_from &&
-                  !content.subject &&
-                  !content.body &&
-                  !content.files?.length &&
-                  !content.cc &&
-                  !content.bcc ? (
-                    <PgpDraftOption to={content.to} update={update} />
-                  ) : undefined
+                  <DraftEncryption
+                    available={!!box.send_from}
+                    draft={draft}
+                    content={content}
+                    update={update}
+                    protect={editor.protect}
+                  />
                 }
               />
               <Formatting value={content} showTools={formatting} change={update} />

@@ -1,3 +1,4 @@
+import { calendarParts, rememberCalendar } from "./calendar-index";
 import { pgpNotice } from "../pgp-format";
 import { mailProtection } from "../mail-protection";
 import { erasedMailboxReceipt } from "../person-storage";
@@ -123,6 +124,7 @@ async function materialize(env: Store, raw: R2ObjectBody, meta: Receipt) {
         (h.key === "precedence" && /^(bulk|list|junk)$/i.test(h.value)),
     ),
     attachments: parsed.attachments.length,
+    calendars: protection === "pgp" ? [] : calendarParts(parsed.attachments),
     to: addresses(parsed.to),
     cc: addresses(parsed.cc),
   };
@@ -195,6 +197,9 @@ export async function ingest(env: IngestEnvironment, p: Principal, key: string) 
       "INSERT INTO search_fts(rowid,subject,body_text) SELECT rowid,subject,? FROM messages WHERE id=?",
     ).bind(indexText(mail.body), id),
     ...mail.reports,
+    ...mail.calendars.flatMap((entry) =>
+      rememberCalendar(env.DB, job.mailbox, id, mail.sender, entry),
+    ),
     ...(arrival ? await arrivalActions(arrival, meta, id, mail.facts, mail.body) : []),
     ...(arrival ? [notifyArrival(arrival, job.mailbox, id)] : []),
     env.DB.prepare("DELETE FROM ingest_failures WHERE raw_key=?").bind(key),

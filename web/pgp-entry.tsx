@@ -1,12 +1,13 @@
 import { lazy, Suspense, useState } from "react";
-import { LockKeyhole } from "lucide-react";
+import { KeyRound, LockKeyhole } from "lucide-react";
 import { pgpSubject } from "../src/pgp-format";
-import type { Draft } from "./draft-state";
+import type { Draft, ProtectedDraftInput } from "./draft-state";
 
 const PgpCompose = lazy(() => import("./pgp-compose"));
+const PasswordCompose = lazy(() => import("./password-compose"));
 const PgpRead = lazy(() => import("./pgp-read"));
 
-export function PgpDraftOption({
+function PgpDraftOption({
   to,
   update,
 }: {
@@ -48,11 +49,78 @@ export function PgpDraftOption({
   );
 }
 
-export function ProtectedDraft({ to, from }: { to: string; from?: string }) {
+function PasswordDraftOption({
+  to,
+  protect,
+}: {
+  to: string;
+  protect: (draft: ProtectedDraftInput) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="quiet icon-button"
+        title="Protect with a password"
+        aria-label="Protect with a password"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <KeyRound size={17} />
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <PasswordCompose to={to} protect={protect} close={() => setOpen(false)} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+export function DraftEncryption({
+  available,
+  draft,
+  content,
+  update,
+  protect,
+}: {
+  available: boolean;
+  draft: Draft;
+  content: Draft["content"];
+  update: (patch: Partial<Draft["content"]>) => void;
+  protect: (input: ProtectedDraftInput) => Promise<void>;
+}) {
+  if (
+    !available ||
+    draft.parent ||
+    content.subject ||
+    content.body ||
+    content.files?.length ||
+    content.cc ||
+    content.bcc
+  )
+    return null;
+  return (
+    <span className="compose-encryption">
+      <PgpDraftOption to={content.to} update={update} />
+      <PasswordDraftOption to={content.to} protect={protect} />
+    </span>
+  );
+}
+export function ProtectedDraft({
+  to,
+  from,
+  password,
+}: {
+  to: string;
+  from?: string;
+  password?: boolean;
+}) {
   return (
     <div className="pgp-protected">
       <span>
-        <LockKeyhole size={17} /> Encrypted draft
+        <LockKeyhole size={17} /> {password ? "Password-protected draft" : "Encrypted draft"}
       </span>
       <dl>
         {from && (

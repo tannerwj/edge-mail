@@ -10,5 +10,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["vite/client"]
   },
-  "include": ["*.tsx"]
+  "include": ["*.tsx", "protected.ts"]
 }

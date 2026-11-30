@@ -117,11 +117,10 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     await frame.getByRole("link", { name: "Order" }).click();
     await page.getByRole("link", { name: "https://example.test/orders", exact: true }).waitFor();
     await page.getByRole("button", { name: "Show plain text" }).click();
-    await page.getByText("Calendar invitation", { exact: true }).click();
     await page.getByRole("heading", { name: "Pickup window for the order" }).waitFor();
-    await page.getByText("Starts 2026-11-30 10:00:00 America/Denver", { exact: true }).waitFor();
-    await page.getByText("Recurring event", { exact: true }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Review calendar reply" }).count(), 0);
+    await page.locator('time[datetime="2026-11-30T17:00:00.000Z"]').waitFor();
+    await page.getByText("Repeats every week", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Tentative", exact: true }).count(), 0);
     const received = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download receipt.txt" }).click();
     const download = await received;
@@ -186,22 +185,16 @@ export async function checkAttachments({ start, json, origin, box, sql, browser 
     assert.deepEqual((await json("/api/attachments")).files, []);
     await start("owner@example.test");
     await page.goto(origin + "/mailboxes/" + box + "/inbox/messages/" + id);
-    await page.getByText("Calendar invitation", { exact: true }).click();
     const calendarDownload = page.waitForEvent("download");
     await page.getByRole("button", { name: "Add to calendar (.ics)", exact: true }).click();
     assert.match((await calendarDownload).suggestedFilename(), /\.ics$/i);
-    await page.getByLabel("Your response").selectOption("TENTATIVE");
-    await page.getByRole("button", { name: "Review calendar reply" }).click();
-    await page.waitForURL("**/drafts/*");
-    const reply = new URL(page.url()).pathname.split("/").at(-1);
-    const draft = await json("/api/mailboxes/" + box + "/drafts/" + reply);
-    assert.equal(draft.content.to, "appointments@fiction.test");
-    assert.equal(draft.content.from, "support@mail.test");
-    assert.equal(draft.content.files[0].calendar, "reply");
-    await page.getByRole("button", { name: "Send to capture" }).click();
-    const out = "/api/mailboxes/" + box + "/outbox/" + reply;
-    for (let i = 0; i < 160 && (await json(out)).state !== "sent"; i++) await sleep(200);
-    assert.equal((await json(out)).state, "sent");
+    await page.getByRole("button", { name: "Tentative", exact: true }).click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: /^Tentative$/ })
+      .waitFor();
+    const [ledger] = sql("SELECT id FROM outbox WHERE parent='" + id + "' AND state='sent'");
+    const reply = ledger.id;
     const sent = await fetch(origin + "/api/mailboxes/" + box + "/archive/" + reply);
     const source = await sent.text(),
       parsed = await PostalMime.parse(source);

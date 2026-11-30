@@ -46,8 +46,15 @@ export function ComposeToolbar({
   return (
     <>
       <footer className="compose-footer">
-        <SendControls box={box} delay={delay} setDelay={setDelay} disabled={!canSend} send={send} />
-        {!content.pgp && (
+        <SendControls
+          box={box}
+          delay={delay}
+          setDelay={setDelay}
+          disabled={!canSend}
+          send={send}
+          sendNowOnly={!!content.protectedId}
+        />
+        {!content.pgp && !content.protectedId && (
           <div className="compose-tools">
             <button
               type="button"

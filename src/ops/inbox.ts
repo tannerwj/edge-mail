@@ -1,3 +1,4 @@
+import { protectedStatus } from "./protected-mail";
 import { conversationPage } from "./conversation-page";
 import { claimLabel } from "./conversation-claim";
 import { armorEnd, armorStart, pgpNotice } from "../pgp-format";
@@ -104,6 +105,8 @@ export async function readMessage(env: Bindings, p: Principal, mailbox: string, 
       body.customMetadata?.list === "no"
         ? null
         : (await listTarget(env, human(p).id, mailbox, id))?.host || null,
+    protectedMail:
+      message.folder === "sent" ? await protectedStatus(env, human(p), mailbox, id) : null,
     deliveryStatus: message.folder === "sent" ? await deliverySummary(env, mailbox, id) : [],
     ...conversation,
     thread: await threadState(env, mailbox, id, human(p).id),

@@ -43,7 +43,7 @@ export async function disposable(
     scope = [user.id, box, ...(c ? guard(c, box) : [])];
   let statement: D1PreparedStatement, canonical: string;
   if (a.action === "disable") {
-    canonical = requireValue(a.address);
+    canonical = requireValue(a.address).toLowerCase();
     statement = env.DB.prepare(
       "UPDATE temporary_addresses SET disabled=1,reason='revoked' WHERE canonical=? AND mailbox_id IN(" +
         permission +
@@ -51,6 +51,8 @@ export async function disposable(
     ).bind(canonical, ...scope);
   } else if (a.action === "create") {
     const label = requireValue(a.label, 40);
+    if (c && a.ttl_hours == null)
+      throw new Problem(400, "Provide ttl_hours between one hour and one year");
     const expires = duration(a.ttl_hours);
     const prefix =
       label

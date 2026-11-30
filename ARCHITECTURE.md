@@ -1,6 +1,6 @@
 # Edge Mail architecture
 
-Edge Mail runs a separate Cloudflare Worker, database, bucket and queues in each environment. The app hostname serves the reader and authenticated API. A sibling content hostname serves formatted mail and attachments. Staging also has a narrowly scoped verification identity and capture sender. Production uses a configured Email Sending identity.
+Edge Mail runs a separate Cloudflare Worker, database, bucket and queues in each environment. The app hostname serves the reader and authenticated API. A sibling content hostname serves formatted mail, attachments, and the password-protected recipient page. Staging also has a narrowly scoped verification identity and capture sender. Production uses a configured Email Sending identity.
 
 ## Inbound mail
 
@@ -19,14 +19,18 @@ Submitting a draft fixes the recipient list and creates an outbox item keyed by 
 
 The sending domain publishes delivery events to a dedicated queue. D1 retains events by provider event ID. Sent views match the configured domain and provider message ID, then summarize visible recipients. An event may arrive before the sender records acceptance.
 
+Calendar recognition indexes organizer revisions as part of inbound ingestion. The reader parses the bounded original calendar part, resolves timezone data, and formats instants in the viewer's timezone. The same mailbox ACLs protect the original attachment, card, and export. RSVP writes are validated against the latest invite and the invited sending address. The existing outbox rechecks revision and permissions at claim, then delivers an iTIP REPLY as a calendar MIME alternative. RSVP status follows the persisted outbox result.
+
+Password-protected Compose sends a versioned scrypt/AES-GCM envelope to an ephemeral D1 table and swaps the draft to a generic marker in the same transaction. After the undo window, normal dispatch submits a notification with a content-host link. Only the public content route can return ciphertext, with a per-link attempt budget and a current-expiry check. The sender can delete it early. The scheduled Worker deletes expired envelopes. App exports and snapshots exclude this table, and a restore leaves previously sent links unusable on the restored instance.
+
 ## Storage and recovery
 
-| Resource | Responsibility |
-| --- | --- |
-| D1 | Users, domains, addresses, mailbox grants, message and thread indexes, shared state, drafts, outbox, provider events, recovery progress and wrapped signing keys. |
-| R2 | Raw messages and envelope metadata, readable bodies, derived attachments and HTML, Sent MIME and private envelopes, and snapshot manifests and parts. |
-| Queues | Independent delivery of ingest jobs and provider events, with dead-letter queues. |
-| Durable Objects | Per-submission alarms and per-mailbox WebSockets. Each connection is checked against current grants before receiving an invalidation. |
+| Resource        | Responsibility                                                                                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1              | Users, domains, addresses, mailbox grants, message and thread indexes, shared state, drafts, outbox, provider events, recovery progress and wrapped signing keys. |
+| R2              | Raw messages and envelope metadata, readable bodies, derived attachments and HTML, Sent MIME and private envelopes, and snapshot manifests and parts.             |
+| Queues          | Independent delivery of ingest jobs and provider events, with dead-letter queues.                                                                                 |
+| Durable Objects | Per-submission alarms and per-mailbox WebSockets. Each connection is checked against current grants before receiving an invalidation.                             |
 
 Each daily snapshot records a D1 bookmark, consistent row pages and an R2 inventory. Copy-on-write triggers preserve row versions while the pages are built. Restore writes into separate resources, validates snapshot parts, rebuilds search, disables restored users and holds outstanding dispatch. See [the operational runbook](DEPLOY.md) and [the verification procedures](TESTING.md).
 

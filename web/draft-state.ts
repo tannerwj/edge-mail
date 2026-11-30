@@ -1,3 +1,4 @@
+import type { ProtectedPayload } from "../src/protected-format";
 import { useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import { api, type Box } from "./api";
@@ -17,10 +18,12 @@ export const schema = z.object({
     include_signature: z.optional(z.boolean()),
     rich: z.optional(z.boolean()),
     pgp: z.optional(z.boolean()),
+    protectedId: z.optional(z.string()),
     format: z.optional(z.string()),
   }),
 });
 export type Draft = z.infer<typeof schema>;
+export type ProtectedDraftInput = { to: string; lifetime: number; payload: ProtectedPayload };
 export const draftPath = (box: string) => "mailboxes/" + box + "/drafts";
 export function useDraftAutosave(box: Box, draft: Draft) {
   const [content, setContent] = useState(draft.content),
@@ -94,5 +97,20 @@ export function useDraftAutosave(box: Box, draft: Draft) {
   function discardUnsaved() {
     state.current.latest = state.current.saved;
   }
-  return { content, status, setStatus, state, edit, update, save, discardUnsaved };
+  async function protect(input: ProtectedDraftInput) {
+    await save();
+    const s = state.current;
+    if (s.saved !== s.latest || s.blocked)
+      throw Error("Reopen the current draft before protecting it.");
+    const updated = schema.parse(
+      await api("mailboxes/" + box.id + "/protected-draft/" + draft.id, {
+        ...input,
+        revision: s.revision,
+      }),
+    );
+    s.latest = s.saved = updated.content;
+    s.revision = updated.revision;
+    setContent(updated.content);
+  }
+  return { content, status, setStatus, state, edit, update, save, discardUnsaved, protect };
 }

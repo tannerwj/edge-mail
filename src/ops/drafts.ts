@@ -1,3 +1,4 @@
+import { protectedDraftBody, protectedIdPattern, protectedSubject } from "../protected-format";
 import { pgpSubject, validArmor } from "../pgp-format";
 import { ulid } from "ulid";
 import { guard, liveDraftWrite } from "../agents/audit";
@@ -21,6 +22,7 @@ export type Letter = {
   include_signature?: boolean;
   rich?: boolean;
   pgp?: boolean;
+  protectedId?: string;
   format?: string;
 };
 const blank: Letter = { to: "", cc: "", bcc: "", subject: "", body: "" };
@@ -34,10 +36,33 @@ const letterSchema = z.object({
   include_signature: z.optional(z.boolean()),
   rich: z.optional(z.boolean()),
   pgp: z.optional(z.boolean()),
+  protectedId: z.optional(z.string().check(z.regex(protectedIdPattern))),
   format: z.optional(z.string().check(z.maxLength(180000))),
   files: z.optional(z.array(fileSchema).check(z.maxLength(32))),
   body: z.string().check(z.maxLength(130000)),
 });
+function validateProtectedDraft(letter: Letter) {
+  if (
+    letter.protectedId &&
+    (letter.pgp ||
+      letter.subject !== protectedSubject ||
+      letter.body !== protectedDraftBody ||
+      !letter.to ||
+      letter.to.includes(",") ||
+      letter.cc ||
+      letter.bcc ||
+      letter.files?.length ||
+      letter.format ||
+      letter.rich ||
+      letter.include_signature !== false)
+  )
+    throw new Problem(400, "Invalid password-protected draft");
+}
+function editableLetter(value: unknown) {
+  const letter = validateLetter(value);
+  if (letter.protectedId) throw new Problem(400, "Use Protect with a password");
+  return letter;
+}
 export function validateLetter(value: unknown): Letter {
   const parsed = letterSchema.safeParse(value);
   if (!parsed.success) throw new Problem(400, "Invalid draft field");
@@ -57,6 +82,8 @@ export function validateLetter(value: unknown): Letter {
   )
     throw new Problem(400, "Encrypted drafts require one recipient and an OpenPGP message");
 
+  validateProtectedDraft(letter);
+
   return letter.format
     ? { ...letter, rich: false, format: safeOutgoingFormat(letter.format) }
     : letter;
@@ -75,7 +102,13 @@ type Row = {
 };
 const scoped = ` FROM drafts WHERE discarded_until IS NULL AND actor=? AND mailbox_id IN (${writable})`;
 const who = (p: Principal, box: string) => [human(p).id, human(p).id, box];
-export async function drafts(env: Bindings, p: Principal, box: string, id?: string) {
+export async function drafts(
+  env: Bindings,
+  p: Principal,
+  box: string,
+  id?: string,
+  thread?: string,
+) {
   const select = "SELECT id,revision,parent,updated_at,";
   if (id) {
     const row = await env.DB.prepare(select + "content" + scoped + " AND id=?")
@@ -84,13 +117,17 @@ export async function drafts(env: Bindings, p: Principal, box: string, id?: stri
     if (!row) throw new Problem(404, "Draft unavailable");
     return { ...row, content: validateLetter(JSON.parse(row.content)) };
   }
+  const membership = thread
+    ? " AND parent IN (SELECT message_id FROM thread_members WHERE mailbox_id=? AND thread_id=?)"
+    : "";
   const rows = await env.DB.prepare(
     select +
       "json_extract(content,'$.subject') AS subject, coalesce(json_extract(content,'$.to'),'') AS recipient" +
       scoped +
+      membership +
       " ORDER BY updated_at DESC,id DESC LIMIT 100",
   )
-    .bind(...who(p, box))
+    .bind(...who(p, box), ...(thread ? [box, draftId(thread)] : []))
     .all();
   return { drafts: rows.results };
 }
@@ -136,10 +173,11 @@ export async function initialLetter(
   mode: unknown,
 ): Promise<Letter> {
   const row =
-    await env.DB.prepare(`SELECT m.sender,m.subject,m.body_key,md.recipients,md.cc,h.reply_to FROM messages m LEFT JOIN reply_headers h ON h.message_id=m.id
+    await env.DB.prepare(`SELECT m.sender,m.subject,m.body_key,m.folder,md.recipients,md.cc,h.reply_to FROM messages m LEFT JOIN reply_headers h ON h.message_id=m.id
     LEFT JOIN message_metadata md ON md.message_id=m.id WHERE m.mailbox_id=? AND m.id=?`)
       .bind(box, parent)
       .first<{
+        folder: string;
         reply_to: string;
         sender: string;
         subject: string;
@@ -179,9 +217,14 @@ export async function initialLetter(
         return true;
       })
       .join(", ");
-  const to = recipients(row.reply_to || row.sender),
-    cc =
-      mode === "reply-all" ? recipients([row.recipients, row.cc].filter(Boolean).join("\n")) : "";
+  const to =
+    row.folder === "sent"
+      ? recipients(row.recipients || "")
+      : recipients(row.reply_to || "") ||
+        recipients(row.sender) ||
+        (row.reply_to || row.sender).split("\n")[0];
+  const cc =
+    mode === "reply-all" ? recipients([row.recipients, row.cc].filter(Boolean).join("\n")) : "";
   return {
     ...blank,
     to,
@@ -229,7 +272,7 @@ export async function saveDraft(
   if (!id) {
     const parent = input.parent ? draftId(input.parent) : null,
       base = parent ? await initialLetter(env, box, parent, input.mode) : blank,
-      content = input.content ? validateLetter(input.content) : base;
+      content = input.content ? editableLetter(input.content) : base;
     const create = env.DB.prepare(
       `INSERT INTO drafts(id,mailbox_id,actor,content,updated_at,parent) SELECT ?,b.id,?,?,?,? FROM (${writable}) b WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE id=?) ${grantScope(agent)} ON CONFLICT DO NOTHING`,
     ).bind(
@@ -246,14 +289,24 @@ export async function saveDraft(
     await writeDraft(env, create, box, agent);
     return drafts(env, p, box, key);
   }
+  return updateDraft(env, p, box, key, input, agent);
+}
+async function updateDraft(
+  env: Bindings,
+  p: Principal,
+  box: string,
+  key: string,
+  input: Record<string, unknown>,
+  agent?: DraftGrant,
+) {
   const revision = input.revision;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)
     throw new Problem(400, "Missing draft revision");
-  const content = JSON.stringify(validateLetter(input.content));
+  const content = JSON.stringify(editableLetter(input.content));
   const update = env.DB.prepare(
     "UPDATE drafts SET content=?,revision=revision+1,updated_at=? WHERE id IN (SELECT id" +
       scoped +
-      " AND id=? AND revision=?)" +
+      " AND id=? AND revision=? AND json_type(content,'$.protectedId') IS NULL)" +
       grantScope(agent) +
       " RETURNING id,revision,updated_at,parent,content",
   ).bind(

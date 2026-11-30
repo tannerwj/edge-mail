@@ -3,11 +3,20 @@ import { type Bindings, Problem, requireValue } from "../env";
 import type { Credential } from "./grants";
 import { triage } from "../ops/triage";
 export async function threadGet(env: Bindings, box: string, a: Record<string, unknown>) {
+  const id = requireValue(a.id, 26);
+  if (
+    !(await env.DB.prepare(
+      "SELECT 1 FROM thread_members WHERE mailbox_id=? AND thread_id=? LIMIT 1",
+    )
+      .bind(box, id)
+      .first())
+  )
+    throw new Problem(404, "Conversation unavailable");
   const rows = (
     await env.DB.prepare(
       "SELECT m.id,m.subject,m.sender,m.snippet,m.received_at,m.folder,m.is_read FROM thread_members t JOIN messages m ON m.id=t.message_id WHERE t.mailbox_id=? AND t.thread_id=? AND m.id>? ORDER BY m.id LIMIT 51",
     )
-      .bind(box, requireValue(a.id, 26), typeof a.after === "string" ? a.after : "")
+      .bind(box, id, typeof a.after === "string" ? a.after : "")
       .all<{ id: string }>()
   ).results;
   return { messages: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null };
@@ -47,7 +56,7 @@ export async function threadAction(
       : op === "thread_label"
         ? { field: a.remove === true ? "unlabel" : "label", value: a.label }
         : { field: "folder", value: op.slice(7) };
-  return triage(
+  const result = await triage(
     env,
     c.user,
     box,
@@ -55,4 +64,5 @@ export async function threadAction(
     { ...action, dry_run: dry },
     c,
   );
+  return { ...result, matched_threads: ids.length, matched_messages: result.matched };
 }

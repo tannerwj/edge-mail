@@ -115,8 +115,10 @@ export function compileCondition(condition: unknown): Match {
     const { field, op, value } = result.data;
     if (!fields.has(field) && !/^header:[a-z0-9-]{1,64}$/.test(field))
       invalid("Unknown condition field");
-    const compare = comparison(op, value);
-    return (facts) => (facts[field] || []).slice(0, 32).some((s) => bounded(compare, s));
+    const negative = op === "not_contains";
+    const compare = comparison(negative ? "contains" : op, value);
+    return (facts) =>
+      (facts[field] || []).slice(0, 32).some((s) => bounded(compare, s)) !== negative;
   }
   const match = visit(condition, 0);
   return (facts) => {

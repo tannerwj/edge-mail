@@ -1,5 +1,14 @@
 # Edge Mail changelog
 
+## 0.2.8 · Calendar invites, protected links and MCP delivery
+
+- Show calendar invite details in local time. Send and track iTIP responses to a series or a single occurrence, show cancellations, and download cleaned calendar files.
+- Encrypt a message in Compose with a shared password. Recipients open it on the isolated content hostname. The link expires after 1, 7 or 30 days, or when the sender revokes it.
+- Document the IMAP bridge, JMAP, and PWA options for native mail sync. [Feasibility report](docs/IMAP.md)
+- Deliver instance-internal mail without MX round trips. Report recipient failures and provider reasons in the outbox.
+- Accept mailbox addresses and IDs, return receipts for each execute call, and support partial and reply drafts.
+- Surface directory verification, mail usage and audit targets. Add guarded member and mailbox administration, sending identity assignment, labels, contact groups, signatures and vacation replies.
+
 ## 0.2.7 · Opt-in OpenPGP and everyday mail
 
 - Encrypt a private subject and text in the browser and send it as PGP/MIME. Open PGP/MIME and inline OpenPGP locally with your own key.

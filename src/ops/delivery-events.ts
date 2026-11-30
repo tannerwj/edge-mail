@@ -11,7 +11,11 @@ const envelope = z.object({
     messageId: z.string(),
     sender: z.string(),
     recipient: z.string(),
-    delivery: z.optional(z.object({ smtpStatusCode: z.optional(z.string()) })),
+    delivery: z.optional(
+      z.object({ smtpStatusCode: z.optional(z.string()), smtpResponse: z.optional(z.string()) }),
+    ),
+    bounce: z.optional(z.object({ reason: z.optional(z.string()) })),
+    failure: z.optional(z.object({ reason: z.optional(z.string()) })),
   }),
   metadata: z.object({ eventTimestamp: z.string() }),
 });
@@ -33,7 +37,18 @@ export async function recordEvent(env: Bindings, data: unknown) {
   const kind = type.slice("cf.email.sending.message.".length);
   const at = Date.parse(metadata.eventTimestamp);
   const id = payload.messageId.replace(/^<|>$/g, "");
-  if (
+  if (!validEvent(type, kind, at, id, payload)) return;
+  await storeEvent(env, domain, { kind, at, id, payload });
+  const item = await env.DB.prepare(
+    "SELECT mailbox_id FROM outbox WHERE provider='cloudflare' AND from_addr=? AND (provider_id=? OR provider_id=?) LIMIT 1",
+  )
+    .bind(sender, id, "<" + id + ">")
+    .first<{ mailbox_id: string }>();
+  if (item) await changed(env, item.mailbox_id);
+}
+type Payload = z.infer<typeof envelope>["payload"];
+function validEvent(type: string, kind: string, at: number, id: string, payload: Payload) {
+  return !(
     !type.startsWith("cf.email.sending.message.") ||
     !kinds.has(kind) ||
     !Number.isFinite(at) ||
@@ -42,11 +57,15 @@ export async function recordEvent(env: Bindings, data: unknown) {
     !payload.eventId ||
     payload.eventId.length > 128 ||
     payload.recipient.length > 320
-  )
-    return;
-  await env.DB.prepare(
-    "INSERT INTO delivery_events VALUES(?,'cloudflare',?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING",
-  )
+  );
+}
+async function storeEvent(
+  env: Bindings,
+  domain: string,
+  event: { kind: string; at: number; id: string; payload: Payload },
+) {
+  const { kind, at, id, payload } = event;
+  await env.DB.prepare("INSERT INTO delivery_event_details VALUES(?,'cloudflare',?,?,?,?,?,?,?)")
     .bind(
       payload.eventId,
       domain,
@@ -55,14 +74,11 @@ export async function recordEvent(env: Bindings, data: unknown) {
       kind,
       new Date(at).toISOString(),
       payload.delivery?.smtpStatusCode?.slice(0, 3) || null,
+      (payload.bounce?.reason || payload.failure?.reason || payload.delivery?.smtpResponse)
+        ?.replace(/[\p{Cc}\p{Cf}]/gu, " ")
+        .slice(0, 512) || null,
     )
     .run();
-  const item = await env.DB.prepare(
-    "SELECT mailbox_id FROM outbox WHERE provider='cloudflare' AND from_addr=? AND (provider_id=? OR provider_id=?) LIMIT 1",
-  )
-    .bind(sender, id, "<" + id + ">")
-    .first<{ mailbox_id: string }>();
-  if (item) await changed(env, item.mailbox_id);
 }
 export async function deliveryEvents(env: Bindings, batch: MessageBatch) {
   for (const item of batch.messages) {

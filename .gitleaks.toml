@@ -19,5 +19,5 @@ regexes = ["<redacted>"]
 targetRules = ["private-key"]
 condition = "AND"
 regexTarget = "line"
-paths = ['''(?:^|/)dist/client/assets/pgp-crypto-[A-Za-z0-9_-]+\.js$''']
+paths = ['''(?:^|/)(?:dist/client|\.cloudflare/output/v1/workers/default/assets)/assets/pgp-crypto-[A-Za-z0-9_-]+\.js$''']
 regexes = ['''(?m)^`\);break;case \w+\.armor\.privateKey:\w+\.push\(`-{5}BEGIN PGP PRIVATE KEY BLOCK-{5}$''']

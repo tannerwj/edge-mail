@@ -20,6 +20,7 @@ export async function mailFixture() {
   const env = { ...process.env, SETUP_TOKEN: token, WRANGLER_SEND_METRICS: "false", CI: "1" };
   const cli = "./node_modules/.bin/wrangler";
   let child;
+  let logs = "";
   function wrangler(args) {
     return execFileSync(cli, args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
   }
@@ -45,7 +46,7 @@ export async function mailFixture() {
     await finished;
     child = null;
   }
-  async function start(identity, fault = false) {
+  async function start(identity, fault = false, variables = {}) {
     await stop();
     const args = [
       "dev",
@@ -74,15 +75,16 @@ export async function mailFixture() {
         "--var",
         "ACCESS_AUD:fixture",
       );
+    for (const [key, value] of Object.entries(variables)) args.push("--var", key + ":" + value);
     child = spawn(cli, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    let logs = "";
+    logs = "";
     for (const stream of [child.stdout, child.stderr])
       stream.on("data", (chunk) => {
-        logs = (logs + chunk).slice(-5000);
+        logs = (logs + chunk).slice(-256000);
       });
     for (let tries = 0; tries < 120; tries++) {
       if (child.exitCode !== null)
-        throw Error("Worker failed to start: " + logs.replaceAll(token, "[redacted]"));
+        throw Error("Worker failed to start: " + logs.slice(-5000).replaceAll(token, "[redacted]"));
       if (
         await fetch(origin + "/healthz").then(
           () => true,
@@ -117,6 +119,7 @@ export async function mailFixture() {
     sql,
     start,
     state,
+    logs: () => logs,
     request,
     json,
     close: async () => {

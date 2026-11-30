@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Password-protected message · Edge Mail</title>
+    <script type="module" src="/web/protected.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Password-protected message</h1>
+      <p id="help">Enter the password the sender shared with you.</p>
+      <form id="unlock" autocomplete="off">
+        <label for="password">Password</label>
+        <input id="password" type="password" maxlength="256" autocomplete="off" required />
+        <button>Open message</button>
+      </form>
+      <p id="status" role="status"></p>
+      <article id="message" hidden>
+        <h2 id="subject"></h2>
+        <p id="body"></p>
+        <button id="close" type="button">Close message</button>
+      </article>
+      <noscript>Enable JavaScript to decrypt this message in your browser.</noscript>
+    </main>
+  </body>
+</html>

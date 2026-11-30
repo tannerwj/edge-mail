@@ -122,3 +122,34 @@ export async function checkOperatingAlerts(env: Bindings) {
       ),
     );
 }
+
+export async function sendingQuota(env: Bindings, u: User) {
+  administrator(u);
+  const [policy, byUser, byMailbox] = await env.DB.batch([
+    env.DB.prepare(`SELECT monthly_cap,
+      (SELECT coalesce(sum(units),0) FROM send_reservations WHERE day>=${monthStart}) monthly_used,
+      (SELECT coalesce(sum(units),0) FROM send_reservations WHERE day=date('now')) daily_used
+      FROM instance_policy WHERE id=1`),
+    env.DB.prepare(`SELECT u.id,coalesce(l.daily_cap,?) AS daily_cap,
+      (SELECT coalesce(sum(s.units),0) FROM send_reservations s WHERE s.actor=u.id AND s.day=date('now')) daily_used,
+      (SELECT min(email) FROM user_emails e WHERE e.user_id=u.id) email
+      FROM users u LEFT JOIN user_limits l ON l.actor=u.id WHERE u.disabled_at IS NULL ORDER BY email LIMIT 200`).bind(
+      dailyLimit,
+    ),
+    env.DB.prepare(`SELECT b.id,b.address,
+      coalesce(sum(CASE WHEN s.day=date('now') THEN s.units ELSE 0 END),0) AS daily_used,
+      coalesce(sum(s.units),0) AS monthly_used
+      FROM mailboxes b LEFT JOIN outbox o ON o.mailbox_id=b.id
+      LEFT JOIN send_reservations s ON s.item=o.id AND s.day>=${monthStart}
+      GROUP BY b.id ORDER BY b.address LIMIT 200`),
+  ]);
+  return {
+    policy: policy.results[0],
+    default_user_daily_limit: dailyLimit,
+    users: byUser.results,
+    mailboxes: byMailbox.results,
+    source: "instance reservations",
+    as_of: new Date().toISOString(),
+    provider_account_sample: await accountUsage(env),
+  };
+}

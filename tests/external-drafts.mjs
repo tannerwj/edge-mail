@@ -91,7 +91,7 @@ export async function checkExternalDrafts(fixture) {
   assert.equal(message.subject, "Review fixture pickup");
   const full = await call("message_get", { mailbox: box, id: message.id });
   const thread = full.thread.thread_id;
-  assert.deepEqual(await call("draft_list", { mailbox: box, thread }), []);
+  assert.deepEqual(await call("draft_list", { mailbox: box, thread }), { drafts: [] });
   assert.equal((await post("/v1/draft_list", { mailbox: privateBox, thread })).status, 403);
   const payload = { mailbox: box, message: message.id, body, idempotency_key: "reply:" + thread };
   const draft = await createViaMcp(payload);

@@ -4,10 +4,12 @@ import * as z from "zod/mini";
 import { Problem, type Bindings } from "../env";
 import { type Credential, permits } from "./grants";
 import { catalog } from "./catalog";
+import { operationFields, operationSignature, requiredFields } from "./operation-info";
 import { executeOperation } from "./operations";
 
 const maxBytes = 262144;
 const size = (input: unknown) => new TextEncoder().encode(JSON.stringify(input)).length;
+type Result = { call: number; operation: string; ok: boolean; result?: unknown; error?: string };
 type Run = {
   calls: number;
   active: number;
@@ -15,6 +17,8 @@ type Run = {
   closed: boolean;
   completions: string[];
   pending: Set<Promise<unknown>>;
+  results: Result[];
+  resultBytes: number;
 };
 const argsSchema = z.record(z.string(), z.unknown());
 class MailBridge extends RpcTarget {
@@ -27,6 +31,16 @@ class MailBridge extends RpcTarget {
     return this.#invoke(name, args);
   }
 }
+function callInput(c: Credential, state: Run, name: string, args: unknown) {
+  const op = catalog.find((e) => e.name === name);
+  if (!op || !permits(c.scopes, op.scope)) throw new Problem(403, "Operation unavailable");
+  if (op.write && state.writing)
+    throw new Problem(409, "Await each write before starting the next");
+  if (size(args) > 65536) throw new Problem(413, "Operation arguments exceed 64 KiB");
+  const parsed = argsSchema.safeParse(args);
+  if (!parsed.success) throw new Problem(400, "Provide operation arguments as an object");
+  return { op, input: parsed.data };
+}
 function invoke(
   env: Bindings,
   c: Credential,
@@ -37,20 +51,54 @@ function invoke(
 ) {
   if (state.closed || state.calls >= 25 || state.active >= 4)
     throw new Problem(429, "Execution limit reached");
-  const op = catalog.find((e) => e.name === name);
-  if (!op || !permits(c.scopes, op.scope)) throw new Problem(403, "Operation unavailable");
-  if (op.write && state.writing)
-    throw new Problem(409, "Await each write before starting the next");
-  if (size(args) > 65536) throw new Problem(413, "Operation arguments exceed 64 KiB");
-  const input = argsSchema.parse(args);
-  state.calls++;
+  const call = ++state.calls;
+  const { op, input } = validateCall(c, state, call, name, args);
+  return runCall(env, c, state, { dry, call, op, input });
+}
+function validateCall(c: Credential, state: Run, call: number, name: string, args: unknown) {
+  try {
+    return callInput(c, state, name, args);
+  } catch (error) {
+    const message = error instanceof Problem ? error.message : "Invalid operation arguments";
+    state.results.push({ call, operation: name.slice(0, 80), ok: false, error: message });
+    throw Error(message, { cause: error });
+  }
+}
+function runCall(
+  env: Bindings,
+  c: Credential,
+  state: Run,
+  callInfo: {
+    dry: boolean;
+    call: number;
+    op: (typeof catalog)[number];
+    input: Record<string, unknown>;
+  },
+) {
+  const { dry, call, op, input } = callInfo;
+  const name = op.name;
   state.active++;
   if (op.write) state.writing = true;
   const pending = executeOperation(env, c, name, input, dry)
     .then((result) => {
       if (op.write && !dry && input.dry_run !== true) state.completions.push(name);
-      if (size(result) > maxBytes) throw new Problem(413, "Operation result exceeds 256 KiB");
+      const bytes = size(result ?? null);
+      const keep = state.resultBytes + bytes <= maxBytes;
+      state.results.push({
+        call,
+        operation: name,
+        ok: true,
+        ...(keep ? { result: result ?? null } : { error: "Result exceeded retained batch size" }),
+      });
+      if (keep) state.resultBytes += bytes;
+      if (bytes > maxBytes) throw new Problem(413, "Operation result exceeds 256 KiB");
       return result;
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Problem ? error.message : "Operation failed";
+      if (!state.results.some((result) => result.call === call))
+        state.results.push({ call, operation: name, ok: false, error: message });
+      throw Error(message);
     })
     .finally(() => {
       state.active--;
@@ -92,8 +140,10 @@ export async function runCode(
     .map((e) => ({
       ...e,
       access: e.write ? "write" : "read",
-      signature: "mail." + e.name + "({" + e.fields.join(",") + "})",
+      signature: operationSignature(e),
       input: e.fields,
+      parameters: operationFields(e),
+      required: requiredFields(e),
     }));
   const state: Run = {
     calls: 0,
@@ -102,6 +152,8 @@ export async function runCode(
     closed: false,
     completions: [],
     pending: new Set(),
+    results: [],
+    resultBytes: 0,
   };
   const bridge =
     mode === "search"
@@ -141,17 +193,26 @@ export async function runCode(
       await Promise.race([Reflect.apply(method, entry, [mode, bridge, entries]), deadline]),
     );
     if (!out.ok) throw Error(out.text);
-    return { isError: false, ...JSON.parse(out.text), calls: state.calls };
+    await finishCalls(state);
+    return { isError: false, ...JSON.parse(out.text), calls: state.calls, results: ordered(state) };
   } catch (e) {
+    await finishCalls(state);
     return {
       isError: true,
       error: e instanceof Error ? e.message : "Execution failed",
       calls: state.calls,
       completed_writes: state.completions,
+      results: ordered(state),
     };
   } finally {
-    state.closed = true;
     clearTimeout(timer);
-    await Promise.allSettled(state.pending);
   }
+}
+
+function ordered(state: Run) {
+  return state.results.sort((a, b) => a.call - b.call);
+}
+async function finishCalls(state: Run) {
+  state.closed = true;
+  await Promise.allSettled(state.pending);
 }

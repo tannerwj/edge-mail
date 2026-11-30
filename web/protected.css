@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+  color: light-dark(#171b25, #edf0f5);
+  background: light-dark(#f2f4f8, #141821);
+}
+body {
+  padding: 24px 16px;
+  margin: 0;
+}
+main {
+  box-sizing: border-box;
+  width: min(100%, 38rem);
+  margin: clamp(0px, 8vh, 64px) auto;
+  background: light-dark(white, #1d2330);
+  padding: clamp(18px, 5vw, 36px);
+  border: 1px solid light-dark(#dae0e8, #363e50);
+  border-radius: 16px;
+}
+h1 {
+  font-size: 1.45rem;
+  line-height: 1.2;
+}
+h1,
+h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+form:not([hidden]) {
+  display: grid;
+  gap: 10px;
+}
+input,
+button {
+  font: inherit;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+input {
+  border: 1px solid light-dark(#7a8496, #9aa5b8);
+}
+button {
+  background: #284baf;
+  border: 1px solid transparent;
+  color: white;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+:focus-visible {
+  outline: 3px solid #2971df;
+  outline-offset: 4px;
+}
+#body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#status:empty {
+  display: none;
+}

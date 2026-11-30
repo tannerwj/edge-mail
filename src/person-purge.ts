@@ -102,9 +102,11 @@ export async function preparePerson(env: ErasureStore, r: PersonRecord) {
   ];
   await db.batch(statements);
 }
-async function removeBox(env: ErasureStore, box: string) {
-  const db = env.DB,
-    byBox = (s: string) => db.prepare(s).bind(box);
+export function removeBoxStatements(db: D1Database, box: string, audit?: string) {
+  const byBox = (sql: string) =>
+    db
+      .prepare(sql + (audit ? " AND EXISTS(SELECT 1 FROM agent_audit WHERE id=?)" : ""))
+      .bind(box, ...(audit ? [audit] : []));
   const tables = [
     "push_jobs",
     "webhooks",
@@ -134,7 +136,7 @@ async function removeBox(env: ErasureStore, box: string) {
     "message_wakes",
     "unknown_recipient_policy",
   ];
-  await db.batch([
+  return [
     byBox("DELETE FROM webhook_jobs WHERE hook IN (SELECT id FROM webhooks WHERE mailbox_id=?)"),
     byBox("UPDATE agent_audit SET mailbox_id=NULL WHERE mailbox_id=?"),
     ...tables.map((t) => byBox("DELETE FROM " + t + " WHERE mailbox_id=?")),
@@ -142,7 +144,7 @@ async function removeBox(env: ErasureStore, box: string) {
     byBox("DELETE FROM sender_list WHERE scope_id=?"),
     byBox("DELETE FROM mailboxes WHERE id=?"),
     byBox("UPDATE person_boxes SET closed=1 WHERE box=?"),
-  ]);
+  ];
 }
 export async function purgeOneBox(env: ErasureStore, target: string) {
   const box = await env.DB.prepare(
@@ -158,6 +160,6 @@ export async function purgeOneBox(env: ErasureStore, target: string) {
     .all<{ id: string }>();
   if (messages.results.length) {
     for (const m of messages.results) await eraseStored(env, box, m.id);
-  } else await removeBox(env, box);
+  } else await env.DB.batch(removeBoxStatements(env.DB, box));
   return true;
 }

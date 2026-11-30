@@ -8,9 +8,11 @@ A mailbox owner can export originals and erase individual messages. Trash and Sp
 
 The operator chooses which sending and forwarding workflows to enable and who may configure them. Before onboarding other people, publish a contact for support and privacy requests, describe the installation's actual retention and hosting settings, and confirm which obligations apply to that use.
 
-### Optional assistance
+## Calendar and password-protected messages
 
-When enabled by the installer and mailbox owner, an explicit assistance request shares a search description or excerpts of up to five messages with Cloudflare Workers AI. The application keeps a per-mailbox daily request count. Generated suggestions are displayed to the requesting person. Labels, rules or sent drafts require a separate user action.
+Calendar invitation metadata and the RSVP choice are mailbox data. Sending an RSVP shares the invited email address and chosen response with the organizer. An imported calendar event has its own retention in the recipient's calendar service.
+
+Password-protected mail keeps the private subject, body, and password in the browser during encryption or decryption. The service retains an encrypted envelope in D1 until revocation or expiry cleanup. It also retains ordinary delivery metadata, the generic notification, and the link like other Sent mail. The email provider receives the generic notification and can see its recipients and link. The protected envelope is excluded from Edge Mail's snapshots and exports. Cloudflare's separate D1 recovery retention can include encrypted historical data. An opened copy can be saved by the recipient. [Threat model](THREAT_MODEL.md#password-protected-expiring-mail)
 
 ## Optional project feedback
 

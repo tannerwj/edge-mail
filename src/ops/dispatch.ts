@@ -1,3 +1,7 @@
+import { splitDelivery } from "./local-dispatch";
+import { protectedDraftBody } from "../protected-format";
+import { activateProtected } from "./protected-mail";
+import { rsvpCurrent } from "./calendar-index";
 import { EmailMessage } from "cloudflare:email";
 import { pgpNotice } from "../pgp-format";
 import { writable } from "./access";
@@ -34,7 +38,7 @@ async function claim(env: Bindings, id: string) {
     env.DB.prepare(
       "UPDATE outbox SET state='failed',error_code='authorization_changed',reserved_day=NULL" +
         due +
-        ` AND (provider!=? OR (provider='cloudflare' AND NOT EXISTS(SELECT 1 FROM json_each(?) j JOIN mailboxes b ON b.id=outbox.mailbox_id WHERE json_extract(j.value,'$.from')=outbox.from_addr AND json_extract(j.value,'$.mailbox')=lower(b.address) AND outbox.reply_addr=lower(b.address))) OR (provider='capture' AND NOT EXISTS(SELECT 1 FROM addresses a WHERE a.mailbox_id=outbox.mailbox_id AND a.canonical=outbox.from_addr)) OR NOT EXISTS(${permitted}) OR (json_extract(letter,'$.agent_grant') IS NOT NULL AND NOT ${jobAllowed}) OR (json_extract(letter,'$.replyForward') IS NOT NULL AND NOT ${validReply}) OR (EXISTS(SELECT 1 FROM vacation_replies WHERE id=outbox.id) AND NOT EXISTS(${validVacation})) OR (EXISTS(SELECT 1 FROM forward_attempts WHERE outbox_id=outbox.id) AND NOT EXISTS(${forwardPermitted})))`,
+        ` AND ((provider!='local' AND provider!=?) OR (provider='cloudflare' AND NOT EXISTS(SELECT 1 FROM json_each(?) j JOIN mailboxes b ON b.id=outbox.mailbox_id WHERE json_extract(j.value,'$.from')=outbox.from_addr AND (json_extract(j.value,'$.mailbox')=lower(b.address) OR EXISTS(SELECT 1 FROM mailbox_sending_identities s WHERE s.mailbox_id=b.id AND s.sender=outbox.from_addr)) AND outbox.reply_addr=lower(b.address))) OR (provider IN ('capture','local') AND NOT EXISTS(SELECT 1 FROM addresses a WHERE a.mailbox_id=outbox.mailbox_id AND a.canonical=outbox.from_addr)) OR NOT EXISTS(${permitted}) OR (json_extract(letter,'$.agent_grant') IS NOT NULL AND NOT ${jobAllowed}) OR (json_extract(letter,'$.replyForward') IS NOT NULL AND NOT ${validReply}) OR (json_extract(letter,'$.itip') IS NOT NULL AND NOT ${rsvpCurrent}) OR (EXISTS(SELECT 1 FROM vacation_replies WHERE id=outbox.id) AND NOT EXISTS(${validVacation})) OR (EXISTS(SELECT 1 FROM forward_attempts WHERE outbox_id=outbox.id) AND NOT EXISTS(${forwardPermitted})))`,
     ).bind(id, now, mode, JSON.stringify(mappings(env))),
     env.DB.prepare(
       "UPDATE outbox SET state='deferred',error_code='grant_daily_limit',due_ms=unixepoch('now','start of day','+1 day')*1000" +
@@ -113,7 +117,7 @@ async function prepare(env: Bindings, item: Item, m: Outgoing) {
         to: m.to,
         cc: m.cc,
         bcc: m.bcc,
-        format: m.pgp ? "OpenPGP MIME" : "builder rendering",
+        format: m.pgp ? "OpenPGP MIME" : m.itip ? "iTIP MIME" : "builder rendering",
       }),
     ),
     store(prefix + ".txt", m.pgp ? pgpNotice : m.body, m.pgp),
@@ -131,7 +135,7 @@ async function accepted(
   const references = headers.References || "";
   // The live Cloudflare builder returns the bracketed Message-ID observed at the recipient.
   const wireId =
-    item.provider === "cloudflare" && messageIds(providerId)[0] === providerId ? providerId : "";
+    item.provider !== "capture" && messageIds(providerId)[0] === providerId ? providerId : "";
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE outbox SET state='sent',letter=json_remove(letter,'$.undo_source','$.restore_draft'),provider_id=? WHERE id=? AND state='claimed'",
@@ -145,14 +149,14 @@ async function accepted(
       Number(!wireId),
       item.from_addr,
       m.subject,
-      (m.pgp ? pgpNotice : m.body).slice(0, 180),
+      (m.pgp ? pgpNotice : m.protectedId ? protectedDraftBody : m.body).slice(0, 180),
       prefix + ".txt",
       item.created_at,
-      m.files?.length || 0,
+      (m.files?.length || 0) + Number(!!m.itip),
     ),
     env.DB.prepare(
       "INSERT INTO search_fts(rowid,subject,body_text) SELECT rowid,subject,? FROM messages WHERE id=?",
-    ).bind(m.pgp ? "" : indexText(m.body), item.id),
+    ).bind(m.pgp || m.protectedId ? "" : indexText(m.body), item.id),
     env.DB.prepare(
       "INSERT INTO thread_members VALUES (?,?,COALESCE((SELECT thread_id FROM thread_members WHERE mailbox_id=? AND message_id=?),?),?,?,0)",
     ).bind(
@@ -213,21 +217,28 @@ export async function dispatch(env: Bindings, id: string) {
     const prepared = await prepare(env, item, m);
     const { headers, attachments } = prepared;
     const binding = env.OUTBOUND;
-    if (item.provider !== "capture" && !binding) throw new Error("Missing send binding");
-    submitting = true;
-    const providerId =
-      !binding || item.provider === "capture"
+    if (item.provider === "cloudflare" && !binding) throw new Error("Missing send binding");
+    if (
+      m.protectedId &&
+      !(await activateProtected(env, m.protectedId, item.actor, item.mailbox_id, item.id))
+    )
+      throw new Error("E_PROTECTED_EXPIRED");
+    const remote = await splitDelivery(env, item, m, prepared.copy);
+    const hasRemote = [...remote.to, ...remote.cc, ...remote.bcc].length > 0;
+    if (hasRemote && item.provider === "local") throw Error("E_INVALID_RECIPIENT");
+    submitting = hasRemote;
+    const providerId = !hasRemote
+      ? "<" + item.id + "@" + item.from_addr.split("@")[1] + ">"
+      : !binding || item.provider === "capture"
         ? "capture-" + item.id
-        : m.pgp
+        : m.pgp || m.itip
           ? (await binding.send(new EmailMessage(item.from_addr, m.to[0], prepared.copy.stream())))
               .messageId
           : (
               await binding.send({
                 from: item.from_addr,
                 replyTo: m.replyAlias || m.forwardedFrom || item.reply_addr,
-                to: m.to,
-                cc: m.cc,
-                bcc: m.bcc,
+                ...remote,
                 subject: m.subject,
                 text: m.body,
                 ...(m.html ? { html: m.html } : {}),

@@ -10,11 +10,13 @@ export function SendControls({
   setDelay,
   disabled,
   send,
+  sendNowOnly,
 }: {
   box: Box;
   delay: number;
   setDelay: (value: number) => void;
   disabled: boolean;
+  sendNowOnly?: boolean;
   send: (scheduledFor?: number) => Promise<void> | void;
 }) {
   const [open, setOpen] = useState(false);
@@ -24,7 +26,7 @@ export function SendControls({
   const timestamp = new Date(time).getTime();
   const tooSoon = !!time && timestamp < openedAt + delay * 1000;
   return (
-    <div className="compose-actions send-split">
+    <div className={"compose-actions" + (sendNowOnly ? "" : " send-split")}>
       <button
         type="button"
         disabled={disabled}
@@ -35,19 +37,21 @@ export function SendControls({
       >
         Send
       </button>
-      <button
-        type="button"
-        className="send-later"
-        aria-label="Send later"
-        title="Send later"
-        aria-haspopup="dialog"
-        onClick={() => {
-          setOpenedAt(Date.now());
-          setOpen(true);
-        }}
-      >
-        <ChevronDown size={16} />
-      </button>
+      {!sendNowOnly && (
+        <button
+          type="button"
+          className="send-later"
+          aria-label="Send later"
+          title="Send later"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setOpenedAt(Date.now());
+            setOpen(true);
+          }}
+        >
+          <ChevronDown size={16} />
+        </button>
+      )}
       {open && (
         <WorkspaceDialog title="Send later" onClose={() => setOpen(false)} compact>
           <form

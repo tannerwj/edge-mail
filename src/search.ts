@@ -63,7 +63,8 @@ export function parseSearch(input: string, now = Date.now(), tokens?: string[]) 
     token.lastIndex = index;
     const match = token.exec(query);
     if (!match || terms.length >= 24) invalid();
-    const key = (match[2] || "text").toLowerCase(),
+    const inputKey = (match[2] || "text").toLowerCase();
+    const key = inputKey === "folder" ? "in" : inputKey,
       raw = match[3] ?? match[4];
     if (!fields.has(key) || (key === "text" && /^[a-z_]+:$/i.test(raw))) invalid();
     terms.push({ key, value: valueFor(key, raw, now), negative: !!match[1] });

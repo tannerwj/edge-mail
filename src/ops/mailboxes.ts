@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { visibleInbox } from "./thread-views";
-import { defaultSender } from "./identities";
+import { configuredSender, mappings } from "./identities";
 import { ulid } from "ulid";
 import { address, domainName } from "../address";
 import { Problem, requireValue, type Bindings, type Principal } from "../env";
@@ -12,14 +12,22 @@ export async function workspace(env: Bindings, p: Principal) {
   const user = human(p);
   const boxes = await env.DB.prepare(
     `SELECT b.id,b.address,b.display_name,b.domain_id,
+      (SELECT sender FROM mailbox_sending_identities s WHERE s.mailbox_id=b.id AND sender IN
+        (SELECT json_extract(value,'$.from') FROM json_each(?)) ORDER BY sender LIMIT 1) AS assigned_sender,
       (SELECT json_group_array(a.address) FROM addresses a WHERE a.mailbox_id=b.id AND a.kind='alias') AS aliases,
       (SELECT count(*) FROM messages m LEFT JOIN thread_members t ON t.message_id=m.id AND t.mailbox_id=m.mailbox_id WHERE m.mailbox_id=b.id AND m.folder='inbox' AND m.is_read=0 AND ${visibleInbox}) AS unread,
       (u.role IN ('owner','admin') OR EXISTS(SELECT 1 FROM mailbox_members m WHERE m.user_id=u.id AND m.mailbox_id=b.id AND m.role IN ('editor','owner'))) AS can_edit,
       (u.role IN ('owner','admin') OR EXISTS(SELECT 1 FROM mailbox_members m WHERE m.user_id=u.id AND m.mailbox_id=b.id AND m.role='owner')) AS can_forward
       ${mailboxAccess} ORDER BY b.address`,
   )
-    .bind(user.id)
-    .all<{ id: string; address: string; can_edit: number; aliases: string }>();
+    .bind(JSON.stringify(mappings(env)), user.id)
+    .all<{
+      id: string;
+      address: string;
+      can_edit: number;
+      aliases: string;
+      assigned_sender: string | null;
+    }>();
   const domains =
     await env.DB.prepare(`SELECT d.id,d.name FROM domains d WHERE ? IN ('admin','owner') OR EXISTS
     (SELECT 1 FROM domain_admins a WHERE a.user_id=? AND a.domain_id=d.id) ORDER BY d.name`)
@@ -41,7 +49,7 @@ export async function workspace(env: Bindings, p: Principal) {
       ? capture
         ? b.address
         : env.SEND_MODE === "cloudflare"
-          ? (defaultSender(env, b.address) ?? null)
+          ? (configuredSender(env, b.address, b.assigned_sender) ?? null)
           : null
       : null,
   }));

@@ -1,3 +1,4 @@
+import { recipientDelivery } from "./delivery-summary";
 import { Problem, type Bindings } from "../env";
 import { mailboxAccess, type User } from "./access";
 export async function explain(env: Bindings, user: User, box: string, id: string) {
@@ -29,5 +30,6 @@ export async function explain(env: Bindings, user: User, box: string, id: string
     held: !!base.results[0].held,
     rules: runs.results,
     deliveries: delivery.results,
+    outbound: await recipientDelivery(env, box, id, false),
   };
 }
