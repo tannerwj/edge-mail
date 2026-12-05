@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import { combinedSearchRoutes } from "./navigation";
 import { ChevronDown } from "lucide-react";
 import { formatDate, SenderAvatar } from "./mail-display";
 import type { detailSchema } from "./api";
@@ -12,14 +14,20 @@ export function messagePerson(m: {
     : m.sender || "Unknown sender";
 }
 export function RecipientHeader({ m }: { m: ReturnType<typeof detailSchema.parse> }) {
+  const name = m.conversation.find((row) => row.id === m.id)?.sender_name;
+  const people = (
+    m.folder === "sent" ? [m.recipients, m.cc].filter(Boolean).join("\n") : m.sender
+  ).split("\n");
   return (
     <div className="byline">
       <SenderAvatar sender={m.sender} />
       <div className="sender-info">
-        <strong>{messagePerson(m)}</strong>
+        <strong>{name || m.sender || "Unknown sender"}</strong>
+        {name && <small className="sender-address"> &lt;{m.sender}&gt;</small>}
         <details className="recipient-details">
           <summary>
-            Recipients <ChevronDown size={12} />
+            <span>To {m.recipients?.split("\n").join(", ") || "undisclosed recipients"}</span>{" "}
+            <ChevronDown size={12} />
           </summary>
           <dl>
             <dt>From</dt>
@@ -33,6 +41,18 @@ export function RecipientHeader({ m }: { m: ReturnType<typeof detailSchema.parse
               </>
             )}
           </dl>
+          {[...new Set(people)]
+            .filter((person) => /^[^\s<>,;"@]+@[^\s<>,;"@]+$/u.test(person))
+            .map((person) => (
+              <Link
+                key={person}
+                to={combinedSearchRoutes[0]}
+                params={{ term: "~with:" + person }}
+                aria-label={"Mail with " + person}
+              >
+                {people.length === 1 ? "Mail with this person" : "Mail with " + person}
+              </Link>
+            ))}
         </details>
       </div>
       <time

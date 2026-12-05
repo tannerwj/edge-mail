@@ -1,3 +1,4 @@
+import { followUpDays } from "../follow-up-days";
 import { protectedDraftBody, protectedIdPattern, protectedSubject } from "../protected-format";
 import { pgpSubject, validArmor } from "../pgp-format";
 import { ulid } from "ulid";
@@ -20,6 +21,7 @@ export type Letter = {
   files?: DraftFile[];
   from?: string;
   include_signature?: boolean;
+  followUpDays?: number;
   rich?: boolean;
   pgp?: boolean;
   protectedId?: string;
@@ -34,6 +36,7 @@ const letterSchema = z.object({
   subject: header,
   from: z.optional(header),
   include_signature: z.optional(z.boolean()),
+  followUpDays: z.optional(followUpDays),
   rich: z.optional(z.boolean()),
   pgp: z.optional(z.boolean()),
   protectedId: z.optional(z.string().check(z.regex(protectedIdPattern))),
@@ -302,6 +305,8 @@ async function updateDraft(
   const revision = input.revision;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)
     throw new Problem(400, "Missing draft revision");
+  if (!agent && input.content === undefined && input.followUpDays !== undefined)
+    return updateProtectedReminder(env, p, box, key, revision, input.followUpDays);
   const content = JSON.stringify(editableLetter(input.content));
   const update = env.DB.prepare(
     "UPDATE drafts SET content=?,revision=revision+1,updated_at=? WHERE id IN (SELECT id" +
@@ -328,4 +333,32 @@ async function updateDraft(
   if (current.content !== content)
     throw new Problem(409, "Draft changed in another session. Reopen it before saving.");
   return { ...current, content: validateLetter(JSON.parse(current.content)) };
+}
+
+async function updateProtectedReminder(
+  env: Bindings,
+  p: Principal,
+  box: string,
+  key: string,
+  revision: number,
+  value: unknown,
+) {
+  const days = followUpDays.safeParse(value);
+  if (!days.success) throw new Problem(400, "Choose a follow-up time");
+  const row = await env.DB.prepare(
+    "UPDATE drafts SET content=json_set(content,'$.followUpDays',CAST(? AS INTEGER)),revision=revision+1,updated_at=? WHERE id IN (SELECT id" +
+      scoped +
+      " AND id=? AND revision=? AND json_type(content,'$.protectedId')='text') RETURNING id,revision,updated_at,parent,content",
+  )
+    .bind(days.data, new Date().toISOString(), ...who(p, box), key, revision)
+    .first<Row>();
+  if (row) return { ...row, content: validateLetter(JSON.parse(row.content)) };
+  const current = await drafts(env, p, box, key);
+  if (
+    "content" in current &&
+    current.content.protectedId &&
+    current.content.followUpDays === days.data
+  )
+    return current;
+  throw new Problem(409, "Draft changed in another session. Reopen it before saving.");
 }

@@ -15,7 +15,7 @@ const template = z.object({
   rich: z.number(),
   format: z.nullish(z.string()),
 });
-const templateList = z.object({ templates: z.array(template) });
+export const templateList = z.object({ templates: z.array(template) });
 const contactList = z.object({ contacts: z.array(contact) });
 type Template = z.infer<typeof template>;
 type Content = { subject: string; body: string; rich?: boolean; format?: string };

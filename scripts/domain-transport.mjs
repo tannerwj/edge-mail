@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { recorded } from "./route-journal.mjs";
 import { parseArgs } from "node:util";
 import { activeBindings, api, cf, pages } from "./cloud-cli.mjs";
 import { transportHost, validDomain } from "./transport-hosts.mjs";
@@ -100,7 +101,22 @@ if (values.publish) {
       (await res.text()) === policy,
     "Public HTTPS policy did not match the planned MX hosts and mode",
   );
-  if (values.apply) for (const args of writes.filter(Boolean)) cf(args);
+  if (values.apply)
+    for (const args of writes.filter(Boolean)) {
+      const name = JSON.parse(args.at(-1)).name;
+      recorded(
+        {
+          domain,
+          zone: info.zone.id,
+          zoneName: info.zone.name,
+          worker,
+          kind: "dns",
+          names: [name],
+          types: ["TXT"],
+        },
+        () => cf(args),
+      );
+    }
   console.log(
     "Verified HTTPS policy; " +
       (values.apply ? "published" : "previewed") +

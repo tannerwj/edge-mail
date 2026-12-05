@@ -29,7 +29,8 @@ import { mailboxIdentities, saveSignature } from "./ops/identities";
 import { changePush } from "./ops/push";
 import { acknowledge } from "./ops/notices";
 import { pgpSource } from "./ops/pgp-source";
-import { archiveTransfer } from "./ops/portability";
+import { editApproval } from "./ops/edit-approval";
+import { archiveRequest } from "./ops/archive-jobs";
 import { activity, undoAction } from "./agents/activity";
 import { consent } from "./oauth/consent";
 import { oauthProtocol } from "./oauth/protocol";
@@ -160,7 +161,19 @@ async function api(req: Request, env: Bindings, user: User, url: URL) {
     return workspaceTriage(env, user, await input(req, 32768));
   if (url.pathname === "/api/sidebar-layout")
     return saveSidebarLayout(env, user, await input(req, 262144));
-  return mutate(env, user, url, await input(req, area === "project-feedback" ? 16384 : 8192));
+  return mutate(
+    env,
+    user,
+    url,
+    await input(
+      req,
+      area === "approvals" && action === "edit"
+        ? 550000
+        : area === "project-feedback"
+          ? 16384
+          : 8192,
+    ),
+  );
 }
 function mailboxWrite(
   env: Bindings,
@@ -230,7 +243,9 @@ function accountWrite(env: Bindings, user: User, url: URL, data: Record<string, 
   if (url.pathname === "/api/searches") return searchBookmarks(env, user, data.box, data);
   if (url.pathname === "/api/limits") return changeLimits(env, user, data);
   if (url.pathname === "/api/suppressions") return removeSuppression(env, user, data);
-  if (area === "approvals" && box && !action) return decide(env, user, box, data.approve);
+  if (area === "approvals" && box && action === "edit") return editApproval(env, user, box, data);
+  if (area === "approvals" && box && !action)
+    return decide(env, user, box, data.approve, data.revision);
   if (url.pathname === "/api/grants") return issueToken(env, user, url.origin, data);
   if (area === "grants" && box && action === "revoke" && !id) return revokeGrant(env, user, box);
   if (url.pathname === "/api/notifications") return changePush(env, user, data, url.origin);
@@ -270,14 +285,8 @@ async function userRequest(req: Request, env: Bindings, user: User, url: URL, ex
     url.pathname,
   );
   if (req.method === "GET" && pgp) return pgpSource(env, user.id, pgp[1], pgp[2]);
-  const archive =
-    /^\/api\/mailboxes\/([0-9A-HJKMNP-TV-Z]{26})\/archive(?:\/([0-9A-HJKMNP-TV-Z]{26}))?$/.exec(
-      url.pathname,
-    );
-  if (archive) {
-    if (req.method !== "GET") sameOrigin(req);
-    return archiveTransfer(req, env, user, archive[1], archive[2], url);
-  }
+  const archive = archiveRequest(req, env, user, url, sameOrigin);
+  if (archive) return archive;
   if (url.pathname === "/api/oauth/consent" && req.method === "POST")
     return consent(req, env, user, await input(req, 16384));
   if (req.method === "PUT") {

@@ -36,8 +36,21 @@ export async function reviewDetails(env: Bindings, user: User, id: string) {
     .first<{ request: string | null; kind: string; letter: string | null }>();
   if (!row) throw new Problem(404, "Approval request unavailable");
   if (row.letter) {
-    const { from, to, cc, bcc, subject, body, files } = JSON.parse(row.letter);
+    const {
+      from,
+      to,
+      cc,
+      bcc,
+      subject,
+      body,
+      files,
+      reviewRevision = 1,
+      pgp,
+      protectedId,
+    } = JSON.parse(row.letter);
     return {
+      revision: reviewRevision,
+      editable: !pgp && !protectedId,
       from,
       to,
       cc,
@@ -50,7 +63,13 @@ export async function reviewDetails(env: Bindings, user: User, id: string) {
   if (!row.request) throw new Problem(409, "Request unavailable");
   return JSON.parse(await unseal(env, "approval:" + id, JSON.parse(row.request)));
 }
-export async function decide(env: Bindings, user: User, id: string, approve: unknown) {
+export async function decide(
+  env: Bindings,
+  user: User,
+  id: string,
+  approve: unknown,
+  revision: unknown = 1,
+) {
   if (typeof approve !== "boolean") throw new Problem(400, "Choose approve or decline");
   const row = await env.DB.prepare(
     "SELECT r.*,g.audience FROM agent_reviews r JOIN agent_grants g ON g.id=r.grant_id WHERE r.id=? AND r.actor=? AND EXISTS(" +
@@ -78,23 +97,7 @@ export async function decide(env: Bindings, user: User, id: string, approve: unk
     };
   }
   const c = await resolveGrant(env, row.grant_id, row.audience);
-  if (row.kind === "send") {
-    const job = await env.DB.prepare(
-      "UPDATE agent_reviews SET state='approved',decided_by=?,decided=? WHERE id=? AND " +
-        pendingReview +
-        " AND EXISTS(SELECT 1 FROM outbox WHERE id=? AND state='held') RETURNING id",
-    )
-      .bind(user.id, Date.now(), id, id, user.id, c.grant, box, id)
-      .first();
-    if (!job) throw new Problem(409, "This send has already changed");
-    const due = await env.DB.prepare("SELECT due_ms FROM outbox WHERE id=?")
-      .bind(id)
-      .first<number>("due_ms");
-    await env.OUTBOX_CLOCK.getByName(id)
-      .schedule(id, Math.max(due ?? 0, Date.now()))
-      .catch(() => console.warn('{"event":"outbox_alarm_deferred"}'));
-    return { state: "approved" };
-  }
+  if (row.kind === "send") return approveSend(env, user, id, revision, c.grant, box);
   if (!row.request) throw new Problem(409, "Request unavailable");
   const data = JSON.parse(await unseal(env, "approval:" + id, JSON.parse(row.request)));
   if (row.kind === "destination") return addDestination(env, c, box, data.address, false, id);
@@ -106,4 +109,31 @@ export async function decide(env: Bindings, user: User, id: string, approve: unk
   if (row.kind === "webhook")
     return changeHook(env, { user, credential: c, review: id }, box, "create", data);
   throw new Problem(400, "Unknown review kind");
+}
+
+async function approveSend(
+  env: Bindings,
+  user: User,
+  id: string,
+  revision: unknown,
+  grant: string,
+  box: string,
+) {
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision))
+    throw new Problem(400, "Invalid review revision");
+  const job = await env.DB.prepare(
+    "UPDATE agent_reviews SET state='approved',decided_by=?,decided=? WHERE id=? AND " +
+      pendingReview +
+      " AND EXISTS(SELECT 1 FROM outbox WHERE id=? AND state='held' AND coalesce(json_extract(letter,'$.reviewRevision'),1)=?) RETURNING id",
+  )
+    .bind(user.id, Date.now(), id, id, user.id, grant, box, id, revision)
+    .first();
+  if (!job) throw new Problem(409, "This send has already changed");
+  const due = await env.DB.prepare("SELECT due_ms FROM outbox WHERE id=?")
+    .bind(id)
+    .first<number>("due_ms");
+  await env.OUTBOX_CLOCK.getByName(id)
+    .schedule(id, Math.max(due ?? 0, Date.now()))
+    .catch(() => console.warn('{"event":"outbox_alarm_deferred"}'));
+  return { state: "approved" };
 }

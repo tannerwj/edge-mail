@@ -1,3 +1,4 @@
+import { ComposeFollowUp } from "./compose-follow-up";
 import { Paperclip, Trash2, Type } from "lucide-react";
 import { ComposerLibrary } from "./composer-library";
 import { SendControls } from "./send-controls";
@@ -13,6 +14,8 @@ type Props = Pick<Editor, "content" | "status" | "edit" | "update"> & {
   submitting: boolean;
   canSend: boolean;
   send: (at?: number) => Promise<void>;
+  days: number;
+  changeDays: (days: number) => void;
   delay: number;
   setDelay: (seconds: number) => void;
   discard: () => Promise<void>;
@@ -36,6 +39,8 @@ export function ComposeToolbar({
   submitting,
   canSend,
   send,
+  days,
+  changeDays,
   delay,
   setDelay,
   discard,
@@ -54,6 +59,7 @@ export function ComposeToolbar({
           send={send}
           sendNowOnly={!!content.protectedId}
         />
+        {box.send_from && <ComposeFollowUp days={days} change={changeDays} disabled={busy} />}
         {!content.pgp && !content.protectedId && (
           <div className="compose-tools">
             <button

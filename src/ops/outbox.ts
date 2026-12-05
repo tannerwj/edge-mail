@@ -135,7 +135,7 @@ export function dispatchTime(now: number, data: Record<string, unknown>) {
     throw new Problem(400, "Choose a send time after the undo window");
   return scheduled ?? earliest;
 }
-async function verifyAttachments(
+export async function verifyAttachments(
   env: Bindings,
   box: string,
   id: string,
@@ -208,7 +208,12 @@ async function prepareSubmission(
 async function readyLetter(
   env: Bindings,
   draft: string,
-  options: { actor: string; box: string; scheduled: unknown; delegated: boolean },
+  options: {
+    actor: string;
+    box: string;
+    scheduled: unknown;
+    delegated: boolean;
+  },
 ) {
   const result = prepareLetter(draft);
   if (!result.letter.protectedId) return result;

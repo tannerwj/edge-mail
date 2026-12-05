@@ -2,6 +2,8 @@
 
 The installer operates the service in their Cloudflare account. The operator controls Access policies, mailbox grants, receiving domains, outbound senders, forwarding rules and webhook recipients. Instance owners and administrators can read mailbox content. Tell mailbox users who operates the instance and where to request access, export or deletion.
 
+In-progress imports stage mailbox archive parts in private R2 storage. A scheduled cleanup removes staged parts after completion, failure, cancellation or an abandoned upload. Archive parts are excluded from portable backups.
+
 Raw messages, SMTP envelopes, attachments, outgoing Bcc, drafts, application users, memberships, routing rules and search data are stored in the account's D1, R2 and associated Worker services. The sender's mail service and receiving provider can retain their own copies. A reader who chooses to load remote images causes the Worker to contact the image host, which may recognize a message-specific URL. Browser push providers receive encrypted notifications. Offline reading and downloaded exports put data under the recipient device's control.
 
 A mailbox owner can export originals and erase individual messages. Trash and Spam expire after 30 days. The app retains content-free deletion records to prevent recovery from older backups. R2 retention locks can preserve raw objects for 35 days. D1 Time Travel uses the account plan's recovery window. Off-account backups, recipients, local exports and disconnected devices have separate retention periods. Preserve deletion records alongside every restorable backup.

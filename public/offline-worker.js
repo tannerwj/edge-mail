@@ -1,6 +1,6 @@
 import { forget } from "./offline/device.js";
 // Only the four static, mail-free reader files enter Cache Storage.
-const shell = "edge-mail-reader-v1",
+const shell = "edge-mail-reader-v2",
   files = ["/offline/reader", "/offline/reader.js", "/offline/reader.css", "/offline/device.js"];
 self.addEventListener("install", (event) =>
   event.waitUntil(

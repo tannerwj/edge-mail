@@ -1,3 +1,4 @@
+import { sweepArchives, processArchive } from "./ops/archive-process";
 import { sweepProtected } from "./ops/protected-mail";
 import { sweepDiscardedDrafts } from "./ops/compose-undo";
 import { sweepCapacity } from "./inbound-capacity";
@@ -28,10 +29,11 @@ export default {
   email: receive,
   async queue(batch, env) {
     if (batch.queue === (env.EVENT_QUEUE ?? "edge-mail-events")) return deliveryEvents(env, batch);
-    return consume(batch, env);
+    return consume(batch, env, processArchive);
   },
   async scheduled(_event, env) {
     await Promise.all([
+      sweepArchives(env),
       sweepCapacity(env),
       reconcile(env),
       sweepOutbox(env),

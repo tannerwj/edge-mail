@@ -5,6 +5,16 @@ export async function preparePerson(env: ErasureStore, r: PersonRecord) {
   const db = env.DB;
   const actor = (s: string) => db.prepare(s).bind(r.target);
   const statements = [
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO person_cleanup(target,path,prefix) SELECT ?, 'temporary/imports/'||mailbox_id||'/'||id||'/',1 FROM archive_jobs WHERE actor=? OR mailbox_id IN (" +
+          required +
+          ")",
+      )
+      .bind(r.target, r.target, r.target),
+    db
+      .prepare("DELETE FROM archive_jobs WHERE actor=? OR mailbox_id IN (" + required + ")")
+      .bind(r.target, r.target),
     // Collect private object prefixes before discarding references in any mailbox.
     db
       .prepare(

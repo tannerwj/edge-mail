@@ -23,8 +23,11 @@ export async function saveSidebarLayout(env: Bindings, user: User, data: Record<
   const result = await env.DB.prepare(`INSERT INTO sidebar_layouts(actor,version,layout)
     SELECT id,?1,?2 FROM users WHERE id=?3 AND disabled_at IS NULL
       AND (SELECT version FROM sidebar_layouts WHERE actor=?3) IS ?4
-    ON CONFLICT(actor) DO UPDATE SET version=excluded.version,layout=excluded.layout`)
+    ON CONFLICT(actor) DO UPDATE SET version=excluded.version,layout=CASE
+      WHEN json_type(excluded.layout,'$.inboxViews') IS NULL AND json_type(sidebar_layouts.layout,'$.inboxViews')='array'
+      THEN json_set(excluded.layout,'$.inboxViews',json_extract(sidebar_layouts.layout,'$.inboxViews')) ELSE excluded.layout END
+    RETURNING layout`)
     .bind(version, JSON.stringify(change.layout), user.id, change.version)
-    .run();
-  return result.meta.changes ? { version, layout: change.layout } : null;
+    .first<{ layout: string }>();
+  return result ? { version, layout: sidebarLayout.parse(JSON.parse(result.layout)) } : null;
 }

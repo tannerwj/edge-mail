@@ -4,6 +4,7 @@ const mail = z.object({
   cc: z.array(z.string()),
   bcc: z.array(z.string()),
   body: z.string(),
+  subject: z.string(),
   attachments: z.optional(z.array(z.string())),
 });
 const hook = z.object({ url: z.string(), events: z.array(z.string()) });
@@ -32,6 +33,9 @@ export function ApprovalDetail({ data }: { data: unknown }) {
         <p>To {m.to.join(", ")}</p>
         {m.cc.length > 0 && <p>Cc {m.cc.join(", ")}</p>}
         {m.bcc.length > 0 && <p>Bcc {m.bcc.join(", ")}</p>}
+        <p>
+          <strong>{m.subject}</strong>
+        </p>
         <pre className="body">{m.body}</pre>
         {!!m.attachments?.length && <p>Attachments · {m.attachments.join(", ")}</p>}
       </>

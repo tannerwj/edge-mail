@@ -77,6 +77,11 @@ async function sendProtected(page, days) {
     content: { to: mail, cc: "", bcc: "", subject: "Elsewhere", body: "Changed" },
   });
   assert.equal(stale.status, 409);
+  await page.getByRole("button", { name: "Remind me if no reply", exact: true }).click();
+  await page.getByRole("button", { name: "1 day after sending" }).click();
+  await until(async () => (await json(base + "/drafts/" + id)).content.followUpDays === 1);
+  await page.reload();
+  await page.getByRole("button", { name: "Remind me if no reply in 1 day" }).waitFor();
   await page.getByRole("button", { name: "Send to capture" }).click();
   await until(async () => (await json(base + "/outbox/" + id)).state === "sent");
   const raw = await (await request(base + "/archive/" + id)).text();

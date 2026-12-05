@@ -158,25 +158,6 @@ export function Actions({
           }
         />
       )}
-      <div className="reader-labels">
-        {message.labels.map((l) =>
-          box.can_edit ? (
-            <button
-              className="tag"
-              key={l}
-              disabled={save.isPending}
-              onClick={() => change("unlabel", l)}
-              aria-label={"Remove label " + l}
-            >
-              {l} ×
-            </button>
-          ) : (
-            <span className="tag" key={l}>
-              {l}
-            </span>
-          ),
-        )}
-      </div>
       {archive.error && <p role="alert">{archive.error.message}</p>}
       {save.error && !panel && <p role="alert">{save.error.message}</p>}
     </>

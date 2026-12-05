@@ -16,6 +16,7 @@ export const schema = z.object({
     files: z.optional(z.array(fileEntry)),
     from: z.optional(z.string()),
     include_signature: z.optional(z.boolean()),
+    followUpDays: z.optional(z.number()),
     rich: z.optional(z.boolean()),
     pgp: z.optional(z.boolean()),
     protectedId: z.optional(z.string()),
@@ -52,7 +53,10 @@ export function useDraftAutosave(box: Box, draft: Draft) {
       while (s.saved !== s.latest) {
         const value = s.latest;
         const updated = schema.parse(
-          await api(draftPath(box.id) + "/" + draft.id, { revision: s.revision, content: value }),
+          await api(draftPath(box.id) + "/" + draft.id, {
+            revision: s.revision,
+            ...(value.protectedId ? { followUpDays: value.followUpDays ?? 0 } : { content: value }),
+          }),
         );
         s.revision = updated.revision;
         s.saved = value;

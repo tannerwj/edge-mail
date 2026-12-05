@@ -9,9 +9,17 @@ export function egressNotice(env: Bindings, audit: string) {
 export async function notices(env: Bindings, user: User) {
   return (
     await env.DB.prepare(
-      "SELECT n.audit_id,n.mailbox_id,b.address,g.name FROM egress_alerts n JOIN mailboxes b ON b.id=n.mailbox_id JOIN agent_audit a ON a.id=n.audit_id JOIN agent_grants g ON g.id=a.grant_id WHERE n.ack_at IS NULL AND EXISTS(" +
-        owning.replace("b.id=?", "b.id=n.mailbox_id") +
-        ") ORDER BY n.at DESC LIMIT 30",
+      `SELECT n.audit_id,n.mailbox_id,n.at,b.address,g.name,a.op,d.revision,
+       json_extract(v.document,'$.name') AS rule_name,
+       CASE WHEN d.audit_id IS NOT NULL THEN d.undone=0 AND NOT EXISTS(
+         SELECT 1 FROM rule_versions newer WHERE newer.rule_id=d.rule_id AND newer.revision>d.revision)
+       ELSE EXISTS(SELECT 1 FROM webhooks w WHERE w.mailbox_id=n.mailbox_id AND w.audit_id=n.audit_id AND w.enabled=1)
+       END AS reversible
+       FROM egress_alerts n JOIN mailboxes b ON b.id=n.mailbox_id JOIN agent_audit a ON a.id=n.audit_id
+       JOIN agent_grants g ON g.id=a.grant_id LEFT JOIN delegated_rules d ON d.audit_id=n.audit_id
+       LEFT JOIN rule_versions v ON v.rule_id=d.rule_id AND v.revision=d.revision
+       WHERE n.ack_at IS NULL AND EXISTS(${owning.replace("b.id=?", "b.id=n.mailbox_id")})
+       ORDER BY n.at DESC,n.audit_id DESC LIMIT 31`,
     )
       .bind(user.id)
       .all()

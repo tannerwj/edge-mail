@@ -3,7 +3,7 @@ export type MailView = {
   draft?: string;
   box?: string;
   message?: string;
-  view?: "settings" | "unified" | "domain-setup" | "approvals" | "attachments";
+  view?: "settings" | "unified" | "domain-setup" | "approvals" | "attachments" | "attention";
   domain?: string;
   section?: string;
   folder?: string;
@@ -93,15 +93,17 @@ export function useMailLocation() {
         view:
           pathname.startsWith("/domains/") && pathname.endsWith("/setup")
             ? "domain-setup"
-            : pathname === "/approvals"
-              ? "approvals"
-              : pathname === attachmentRoute
-                ? "attachments"
-                : pathname === "/settings" || pathname.startsWith("/settings/")
-                  ? "settings"
-                  : pathname.startsWith("/inboxes") || pathname.startsWith("/domains/")
-                    ? "unified"
-                    : undefined,
+            : pathname === "/attention"
+              ? "attention"
+              : pathname === "/approvals"
+                ? "approvals"
+                : pathname === attachmentRoute
+                  ? "attachments"
+                  : pathname === "/settings" || pathname.startsWith("/settings/")
+                    ? "settings"
+                    : pathname.startsWith("/inboxes") || pathname.startsWith("/domains/")
+                      ? "unified"
+                      : undefined,
       };
   return { entry, location, legacySearch: !entry && !!params.box && !params.term && !!search.q };
 }

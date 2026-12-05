@@ -82,6 +82,8 @@ export function useDraftActions(
     await run({ kind: "send", scheduledFor });
   }
   return {
+    days: content.followUpDays ?? 0,
+    changeDays: (n: number) => editor.edit("followUpDays", n),
     delay,
     setDelay,
     submitting,

@@ -112,6 +112,13 @@ try {
     name: "Drafts",
     exact: true,
   });
+  for (const contact of ["casey@vendor.test", "alex@vendor.test"]) {
+    const history = await json("/api/inbox?q=with:" + contact);
+    assert.deepEqual(
+      new Set(history.messages.map((m) => m.mailbox_id)),
+      new Set([home.id, studio.id]),
+    );
+  }
   const initial = await draftLink.getAttribute("href");
   await studioRow.click();
   assert.equal(await draftLink.getAttribute("href"), initial);
@@ -282,6 +289,13 @@ try {
   assert.match(await page.locator(".recipient-details").innerText(), /alex@vendor.test/);
   assert.equal(await role("button", "Reply").count(), 0);
   assert.equal((await json("/api/workspace")).mailboxes[0].unread, 1);
+  await role("link", "Mail with casey@vendor.test").click();
+  await studioRow.waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.deepEqual(
+    new Set((await json("/api/inbox?q=with:casey@vendor.test")).messages.map((m) => m.mailbox_id)),
+    new Set([studio.id]),
+  );
   const privateResult = await json("/api/inbox?q=has:attachment");
   assert.ok(privateResult.messages.every((m) => m.mailbox_id === studio.id));
   assert.equal(

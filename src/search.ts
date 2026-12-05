@@ -8,6 +8,7 @@ const choices: Record<string, readonly string[]> = {
 const fields = new Set([
   "text",
   "from",
+  "with",
   "to",
   "cc",
   "subject",
@@ -29,6 +30,7 @@ function invalid(): never {
 }
 function valueFor(key: string, raw: string, now: number): SearchValue {
   const lower = raw.toLowerCase();
+  if (key === "with") return /^[^\s<>,;"@]+@[^\s<>,;"@]+$/u.test(raw) ? lower : invalid();
   if (choices[key]) return choices[key].includes(lower) ? lower : invalid();
   if (key === "before" || key === "after") {
     const date = new Date(raw + "T00:00:00.000Z");

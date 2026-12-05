@@ -35,6 +35,45 @@ export async function checkLargeList(page, origin, box) {
     assert.equal(await pane.getAttribute("aria-valuenow"), "44");
     const list = tab.getByRole("list", { name: "Conversations" });
     await list.getByText("Window fixture 0", { exact: true }).waitFor();
+    const select = (i) =>
+      list.getByRole("checkbox", { name: "Select message Window fixture " + i, exact: true });
+    await select(1).click();
+    await select(4).click({ modifiers: ["Shift"] });
+    await tab.getByText("4 selected", { exact: true }).waitFor();
+    await select(8).click();
+    await select(6).click({ modifiers: ["Shift"] });
+    await tab.getByText("7 selected", { exact: true }).waitFor();
+    await tab.getByRole("button", { name: "Clear", exact: true }).click();
+    await tab.setViewportSize({ width: 390, height: 844 });
+    const search = tab.getByRole("searchbox", { name: "Search mailbox" });
+    await list.evaluate((el) => {
+      el.scrollTop = 350;
+    });
+    await tab.getByRole("button", { name: "Show search", exact: true }).waitFor();
+    assert.equal(await search.isVisible(), false);
+    await tab.getByRole("navigation", { name: "Mailbox context" }).waitFor();
+    await list.evaluate((el) => {
+      el.scrollTop = 180;
+    });
+    await search.waitFor();
+    await list.evaluate(async (el) => {
+      el.scrollTop = el.scrollHeight;
+      for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
+    });
+    assert.equal(await search.isVisible(), false, "The toolbar reopened at the end of the list");
+    await list.evaluate((el) => {
+      el.scrollTop -= 180;
+    });
+    await search.waitFor();
+    await search.focus();
+    await list.evaluate((el) => {
+      el.scrollTop = 340;
+    });
+    assert.ok(await search.isVisible());
+    await list.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await tab.setViewportSize({ width: 1300, height: 860 });
     const timing = await list.evaluate(async (host) => {
       const times = [];
       let prev = 0;

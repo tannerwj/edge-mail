@@ -1,4 +1,5 @@
 import { Check, ChevronDown, Layers } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useState } from "react";
 import type { Box, Workspace } from "./api";
 import { domainLinks, mailboxLinks } from "./mail-destinations";
@@ -77,43 +78,54 @@ export function SearchScope({
         }}
       >
         <span className="search-scope-prefix">Search in</span>
-        <strong>{name}</strong>
+        <strong>
+          {unified && !view.domain ? (
+            <>
+              <span className="full-scope-name">{name}</span>
+              <span className="short-scope-name">All mail</span>
+            </>
+          ) : (
+            name
+          )}
+        </strong>
         {unified && <small>{mailboxCount(count)}</small>}
         <ChevronDown size={14} />
       </button>
-      {open && (
-        <WorkspaceDialog title="Search scope" compact onClose={() => setOpen(false)}>
-          <div className="search-scope-picker">
-            <input
-              type="search"
-              aria-label="Find a search scope"
-              placeholder="Name, address, or alias"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-            {options.length === 0 && <p role="status">No matching mailboxes or domains.</p>}
-            {options.map((item) => (
-              <button
-                type="button"
-                className="quiet"
-                key={item.id}
-                aria-pressed={scope === item.id}
-                onClick={() => {
-                  setOpen(false);
-                  choose(item.scope);
-                }}
-              >
-                <item.icon size={17} />
-                <span>
-                  <strong>{item.label}</strong>
-                  <small>{item.detail}</small>
-                </span>
-                {scope === item.id && <Check size={16} aria-hidden="true" />}
-              </button>
-            ))}
-          </div>
-        </WorkspaceDialog>
-      )}
+      {open &&
+        createPortal(
+          <WorkspaceDialog title="Search scope" compact onClose={() => setOpen(false)}>
+            <div className="search-scope-picker">
+              <input
+                type="search"
+                aria-label="Find a search scope"
+                placeholder="Name, address, or alias"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+              {options.length === 0 && <p role="status">No matching mailboxes or domains.</p>}
+              {options.map((item) => (
+                <button
+                  type="button"
+                  className="quiet"
+                  key={item.id}
+                  aria-pressed={scope === item.id}
+                  onClick={() => {
+                    setOpen(false);
+                    choose(item.scope);
+                  }}
+                >
+                  <item.icon size={17} />
+                  <span>
+                    <strong>{item.label}</strong>
+                    <small>{item.detail}</small>
+                  </span>
+                  {scope === item.id && <Check size={16} aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+          </WorkspaceDialog>,
+          document.body,
+        )}
     </div>
   );
 }

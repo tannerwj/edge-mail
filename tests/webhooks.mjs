@@ -75,7 +75,10 @@ export async function exerciseHooks(worker, jwt, db, receiver, push) {
     await db.prepare("SELECT endpoint,keydata FROM webhooks WHERE id=?").bind(id).all()
   ).results;
   assert.ok(!stored.endpoint.includes("tenant") && !stored.keydata.includes(secret));
-  assert.ok((await request("/api/notices")).some((n) => n.mailbox_id === box));
+  const created = (await request("/api/notices")).find(
+    (n) => n.mailbox_id === box && n.op === "webhook_create",
+  );
+  assert.equal(created?.reversible, 1);
   const store = await worker.getR2Bucket("MAIL"),
     service = await worker.getWorker();
   async function receive(subject, at) {
@@ -112,6 +115,12 @@ export async function exerciseHooks(worker, jwt, db, receiver, push) {
   assert.equal(receiver.calls.length, 1);
   const rotated = await request("/v1/webhook_rotate", { mailbox: box, id }, token);
   receiver.keys.set(2, rotated.secret);
+  const notices = await request("/api/notices");
+  assert.equal(notices.find((n) => n.audit_id === created.audit_id)?.reversible, 0);
+  assert.equal(
+    notices.find((n) => n.mailbox_id === box && n.op === "webhook_rotate")?.reversible,
+    1,
+  );
   await db.prepare("UPDATE webhook_jobs SET due=0 WHERE hook=? AND state='pending'").bind(id).run();
   await tick();
   assert.deepEqual(receiver.calls[1], receiver.calls[0]);

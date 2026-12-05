@@ -93,12 +93,16 @@ export function SearchBookmarks({
   pinned,
   hidden,
   onPin,
+  inboxViews,
+  showInInbox,
 }: {
   box: string;
   query?: string;
   bookmarks?: ReturnType<typeof useMailShortcuts>["current"];
   pinned: string[];
   hidden: string[];
+  inboxViews: string[];
+  showInInbox: (id: string, show: boolean) => void;
   onPin: (id: string, include: boolean) => void;
 }) {
   const client = useQueryClient();
@@ -119,7 +123,10 @@ export function SearchBookmarks({
       if (pin && item) onPin(prefix(box) + item.id, true);
       if (action === "remove") {
         const old = bookmarks?.data?.searches.find((entry) => entry.query === term);
-        if (old) onPin(prefix(box) + old.id, false);
+        if (old) {
+          onPin(prefix(box) + old.id, false);
+          if (inboxViews.includes(prefix(box) + old.id)) showInInbox(prefix(box) + old.id, false);
+        }
       }
       client.setQueryData(key(box), data);
       void client.invalidateQueries({ queryKey: ["mail-shortcuts"] });
@@ -132,6 +139,16 @@ export function SearchBookmarks({
     return (
       <div className="bookmark-item" key={item.id}>
         <Link {...item.href}>{item.label}</Link>
+        <button
+          type="button"
+          className="quiet"
+          aria-pressed={inboxViews.includes(item.id)}
+          aria-label={"Show in inbox: " + item.label}
+          title="Show in inbox"
+          onClick={() => showInInbox(item.id, !inboxViews.includes(item.id))}
+        >
+          Show in inbox
+        </button>
         <button
           type="button"
           className="quiet"

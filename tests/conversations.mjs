@@ -45,12 +45,19 @@ export async function checkConversations({ origin, list, json, page, box, root }
   await json(list + "/" + followup, { field: "folder", value: "archive" });
   const visible = (await json(list + "?group=thread")).messages.find((m) => m.thread_id === root);
   assert.equal(visible.message_count, 2);
+  const warmed = page.waitForResponse(
+    (res) => res.url().endsWith(list + "/" + followup) && res.request().method() === "GET",
+  );
   await page.goto(origin + "/?" + new URLSearchParams({ box, message: root }));
-  await page.getByText("Conversation · 3 messages").click();
-  await page
-    .locator(".conversation")
-    .getByRole("link", { name: /Changed subject/ })
+  const history = page.getByRole("region", { name: "Conversation history" });
+  await history.getByText("Fixture reply", { exact: true }).waitFor();
+  await warmed;
+  assert.equal((await json(list + "/" + followup)).is_read, 0);
+  await history
+    .getByRole("button", { name: /^Expand message from / })
+    .filter({ hasText: "Changed subject" })
     .click();
+  await history.getByRole("link", { name: "Open message" }).click();
   await page.getByRole("heading", { name: "Changed subject", exact: true }).waitFor();
   console.log(
     "PASS · same-participant references, bounded subject fallback, automated and unfamiliar senders stay separate, folder summaries and conversation navigation",

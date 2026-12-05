@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { Workspace } from "./api";
 import { useQueryClient } from "@tanstack/react-query";
-import { importArchive, exportArchive } from "./archive-transfer";
+import { ArchiveProgress, startArchives } from "./archive-jobs";
+import { exportArchive } from "./archive-transfer";
 export function Portability({ space }: { space: Workspace }) {
   const boxes = space.mailboxes.filter((b) => b.can_forward);
   const [box, setBox] = useState(boxes[0]?.id || ""),
     [files, setFiles] = useState<File[]>([]),
+    [batch, setBatch] = useState(""),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState("");
   const client = useQueryClient();
@@ -22,7 +24,11 @@ export function Portability({ space }: { space: Workspace }) {
     };
     try {
       if (mode === "import" && files.length) {
-        await importArchive(box, files, progress);
+        setBatch("");
+        const jobs = await startArchives(box, files, setStatus);
+        setBatch(jobs);
+        setStatus("");
+        return;
       } else if (mode !== "import") await exportArchive(box, selected.address, mode, progress);
       setStatus(
         (mode === "import" ? "Import complete" : "Export complete") + " · " + count + " messages",
@@ -35,7 +41,8 @@ export function Portability({ space }: { space: Workspace }) {
           " messages processed",
       );
     } finally {
-      if (mode === "import" && count) {
+      if (mode === "import") {
+        void client.invalidateQueries({ queryKey: ["archive-jobs", box] });
         void client.invalidateQueries({ queryKey: ["inbox", box] });
         void client.invalidateQueries({ queryKey: ["unified-inbox"] });
       }
@@ -79,6 +86,7 @@ export function Portability({ space }: { space: Workspace }) {
         </button>
       </fieldset>
       <p role="status">{status}</p>
+      <ArchiveProgress box={box} batch={batch} />
     </details>
   );
 }

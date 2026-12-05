@@ -16,11 +16,11 @@ Sending consumes the account's Email Sending quota. The event and dead-letter qu
 
 ### Move mail between providers
 
-A mailbox owner can open **Settings → Mail data → Import and export mail**, choose the destination and select original EML files or mbox archives. Gmail Takeout’s mail export imports as mbox. Leave the tab open during import. Retrying the same selection skips messages already stored. Individual messages can be up to 25 MiB. Messages keep their original dates and MIME attachments. Historical imports skip delivery rules. Use **Export mbox** for another mail client or **Export originals, labels and rules** for a ZIP containing individual EML files and JSON metadata. Archives contain private mail. Choose a local destination you control.
+A mailbox owner can open **Settings → Mail data → Import and export mail**, choose the destination and select original EML files or mbox archives. Gmail Takeout’s mail export imports as mbox. Keep the tab open during upload. If interrupted, select the same file to resume. After upload you can close the tab. Reopen Mail data to check imported, skipped and failed message counts or cancel remaining work. Completed messages stay in the mailbox. Archives can be up to 1 GiB. Each mailbox can stage 4 GiB at once. Large imports use temporary R2 storage, queue operations and D1 writes until indexing and cleanup finish. Retrying a completed import skips messages already stored. Individual messages can be up to 25 MiB. Messages keep their original dates and MIME attachments. Historical imports skip delivery rules. Use **Export mbox** for another mail client or **Export originals, labels and rules** for a ZIP containing individual EML files and JSON metadata. Archives contain private mail. Choose a local destination you control.
 
 ### Device notifications
 
-Open **Settings → Preferences → Device notifications** on each device. Choose security changes alone or include mail arrivals and grant the browser permission. On iPhone, install the app on the Home Screen first. Edge Mail generates the VAPID identity on first use, encrypts the private key and device subscription in D1, and omits senders and subjects from notification text. Restored instances require a fresh subscription. An owner can undo or acknowledge a connected agent’s automatic delivery rule directly from the mailbox banner.
+Open **Settings → Preferences → Device notifications** on each device. Choose security changes alone or include mail arrivals and grant the browser permission. On iPhone, install the app on the Home Screen first. Edge Mail generates the VAPID identity on first use, encrypts the private key and device subscription in D1, and omits senders and subjects from notification text. Restored instances require a fresh subscription. Open the bell in the top bar to review **Delivery changes** by mailbox. Acknowledge a change to clear the notice and keep the change. Use **Undo change** to reverse a current rule edit or **Disable webhook** to stop a current webhook.
 
 ### Add another From address
 
@@ -52,7 +52,7 @@ Open **Settings → Agents & integrations** for the MCP URL, HTTP example, and c
 
 A private reply draft appears in the original conversation. **Continue editing** opens it in Compose, where you can review the From address and recipients, send, schedule, or discard it.
 
-Choose **Request a draft** in a conversation, or set a mailbox rule to request one for matching arrivals. The reader shows whether the request is waiting, in progress, ready, skipped, or failed. You can retry failed or skipped requests. Open **Review draft** to see all recipients, the text and attachments. Send or discard from the review, or continue editing in Compose. Send and discard use the existing undo actions.
+Ask your connected MCP client to prepare a reply. When it saves a draft, open **Review draft** in the conversation to see the recipients, text and attachments. You can send, discard, or continue editing in Compose.
 
 ### MCP mailbox and delivery operations
 
@@ -73,11 +73,13 @@ Use `signature_set`, `vacation_set`, `label_create`, `label_delete`, and `contac
 1. Open **Settings → Agents & integrations**. Give the connector **Read mail** and **Save and edit drafts** for the selected mailbox. Use **Test connection** to check the token. The credential reads requests created under its sign-in, including the rules that person owns.
 2. Set `EDGE_MAIL_URL`, `EDGE_MAIL_MAILBOX` (the mailbox ID), and `EDGE_MAIL_TOKEN` in the runner’s environment through your secret manager. Check the connection with `node scripts/draft-runner.mjs --check`.
 3. Start the runner with `node scripts/draft-runner.mjs /path/to/your-adapter`. The adapter receives a JSON object containing `message` and `thread` on standard input. It prints either `{"outcome":"skipped"}` or `{"outcome":"ready","body":"Reply text"}`. Any model access belongs to that adapter. The runner clears the mail token from the adapter environment.
-4. Try it on a fictional thread. Request a draft, confirm the status changes, and review the result. A failed adapter produces a failed request. If the runner stops before finishing, its five-minute lease expires and another runner can claim the same request.
+4. Try it with a mailbox rule that adds the **Agent reply requested** label to a fictional arrival. Check the result in your external client and review the saved draft in the conversation. A failed adapter produces a failed request. If the runner stops before finishing, its five-minute lease expires and another runner can claim the same request.
 
 Custom integrations can call `draft_request_claim` and `draft_request_finish` through either MCP or HTTP. Completion uses the request ID and lease. The server atomically saves the ready draft and marks the request complete, including when a completion is retried. Edge Mail derives the original reply recipients and subject. The **Agent reply requested** label and the previous draft API remain available for existing connectors.
 
 ## Working through mail
+
+Opening a conversation shows the folder and labels beside its subject. The selected email is open, and the other messages appear in date order with sender, time and preview. Select a preview to read it inline. Long threads group middle messages behind a count.
 
 On a phone, use the breadcrumbs or open the navigation drawer to switch inboxes or folders. Collapse **Pinned** when you need more room. Expand **Browse mail** above the current mailbox’s folders to find workspace, domain, and mailbox links. Open **Account** for settings, sidebar editing, hidden items, and sign out. Settings uses the same dropdown pattern to switch sections and domain setup pages. A tap outside its choices closes the picker. Compose opens below the phone’s top bar and fits the visible viewport when the keyboard opens.
 
@@ -125,12 +127,20 @@ Choose **Feedback** at the top right from any screen. Pick a category and descri
 
 In **Your reports**, choose **Check for reply** for a status update, a private reply or a linked GitHub issue. Receipts live in the same browser profile under your sign-in. Clearing site data or rotating the installation's setup secret loses access to earlier replies. A failed send can be retried with the original receipt. You can also open a public issue on GitHub.
 
+## Mail CLI
+
+Set `EDGE_MAIL_URL` to the instance origin and supply a scoped bearer token in `EDGE_MAIL_TOKEN` through your secret manager. Run `pnpm mail schema` for JSON command discovery. For example, `pnpm mail search support@example.test 'is:unread'` returns a page of conversations. Use `pnpm mail read MAILBOX ID` for a message, `pnpm mail draft MAILBOX < draft.json` for a private draft, or `pnpm mail send-status MAILBOX ID` for a submission. A draft accepts `to`, `subject`, and `body`. All four commands return JSON and use the token's mailbox permissions.
+
 ## Working across mailboxes
+
+Choose **Mail** from Settings to return to the folder or search you left on this device. On a phone, scroll down the conversation list for more room, then scroll up or tap **Show search**. Shift-click two checkboxes to select a range. Additional ranges keep your earlier selections. In **Labels** or **Saved searches**, choose **Show in inbox** to place a view beside Inbox. In Compose, the bell beside Send offers a reminder one, three, or seven days after sending. A reply clears it automatically.
+
+Use the top bar to search the current mailbox, its domain, or every mailbox you can read, open Settings, or visit **Needs attention**. Toggle **Unread**, **Starred**, or **Has attachments** above the message list to combine them with a search. In an open message, expand **Recipients** and choose **Mail with this person** to find messages across your mailboxes, including Sent. Press **⌘K** or **Ctrl+K** from any workspace page and type a mailbox and folder name, or a setting such as “Vacation reply”. In Compose, type a semicolon and the name of a saved template, then press Enter to insert its text at the cursor. The filter button in the search field opens sender, recipient, subject, date and attachment filters from any workspace page. Needs attention groups due reminders, future reminders conditional on a reply, and your pending agent approvals. Choose **Edit message** on a held send to correct its subject or body and save a new preview. Editing the body uses plain text and preserves inline attachments. Approve the saved version to release the send.
 
 Open **All drafts**, **All scheduled** or **All sent** in Workspace. Drafts and schedules show your own work in mailboxes you can edit. Each row names its mailbox. Opening a draft or cancelling a reversible scheduled send returns to its original sending identity. All sent shows the shared sent copies you can read.
 
 In a shared conversation, choose **Claim conversation** to tell colleagues you are handling it. Your name appears in the reader and list. Choose **Release claim** to hand it back. A claim coordinates replies and leaves ordinary reading and replying available to colleagues.
 
-Open **Conversation** in a message and expand an earlier reply to read its text in place. The subject opens the full message. **Jump to latest unread** opens the newest unread reply when it is elsewhere in the thread.
+Select an earlier sender row to read that email in place. **Open message** selects it for attachments, replies and other message actions. **Jump to latest unread** opens the newest unread reply when it is elsewhere in the thread.
 
 On a phone, the inbox row’s **Conversation actions** button can archive the conversation or snooze it until tomorrow at 9 AM local time. Both actions offer **Undo**. To use gestures, enable **Swipe inbox rows on this device** in Preferences. Swipe right to archive or left to snooze. The reader’s back swipe and the inbox’s pull-to-refresh still work.

@@ -14,6 +14,7 @@ const screens = new Map(
     settings: "Settings",
     "domain-setup": "Domain setup",
     approvals: "Approvals",
+    attention: "Needs attention",
     attachments: "Attachments",
     unified: "All inboxes",
   }),

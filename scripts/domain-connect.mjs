@@ -3,7 +3,7 @@ import { apexRoute } from "./domain-catch-all.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { recorded } from "./route-journal.mjs";
 import { domainToASCII } from "node:url";
 import { parseArgs } from "node:util";
 import { activeBindings, api, cf, pages } from "./cloud-cli.mjs";
@@ -134,6 +134,20 @@ function activation() {
   return ["email-routing", "enable", ...zone, "--name", domain];
 }
 const enable = activation();
+const zoneId = api("zones", "list", "--name", report.zone).find((z) => z.name === report.zone)?.id;
+assert.ok(zoneId, "Could not resolve zone ID");
+const scope = { zone: zoneId, zoneName: report.zone, domain, worker };
+const enableRouting = () =>
+  recorded(
+    {
+      ...scope,
+      kind: "dns",
+      activation: true,
+      names: [domain, "cf2024-1._domainkey." + domain],
+      types: ["MX", "TXT"],
+    },
+    () => cf(enable),
+  );
 if (values["catch-all"]) {
   assert.ok(!values.only && domain === report.zone, "Catch-all requires an entire apex zone");
   if (enable) {
@@ -144,13 +158,7 @@ if (values["catch-all"]) {
       );
       process.exit(0);
     }
-    mkdirSync(".wrangler/routes", { recursive: true });
-    writeFileSync(
-      ".wrangler/routes/" + domain + "-" + Date.now() + ".json",
-      JSON.stringify({ records: pages(["dns", "records", "list", ...zone]), rules: before }),
-      { flag: "wx", mode: 0o600 },
-    );
-    cf(enable);
+    enableRouting();
   }
   apexRoute({
     domain,
@@ -159,6 +167,7 @@ if (values["catch-all"]) {
     db,
     disconnect: !!values.disconnect,
     apply: !!values.apply,
+    journal: (write) => recorded({ ...scope, kind: "catch-all" }, write),
   });
   if (values.apply) recordRoutes(bucket, domain, "apex", values.disconnect ? [] : ["*"]);
   process.exit(0);
@@ -183,19 +192,11 @@ console.log(
 );
 if (values.apply) {
   if (enable) {
-    mkdirSync(".wrangler/routes", { recursive: true });
-    const stamp = new Date().toISOString().replaceAll(":", "-");
-    const records = pages(["dns", "records", "list", ...zone]);
-    writeFileSync(
-      ".wrangler/routes/" + domain + "-" + stamp + ".json",
-      JSON.stringify({ domain, zone: report.zone, records, rules: before }),
-      { flag: "wx", mode: 0o600 },
-    );
-    cf(enable);
+    enableRouting();
   }
   for (const address of addresses) {
     const action = route(address, rules());
-    if (action) cf(action);
+    if (action) recorded({ ...scope, kind: "rule", address }, () => cf(action));
   }
   const after = rules();
   for (const address of addresses)

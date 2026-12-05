@@ -117,19 +117,7 @@ export function Settings({
         {(controls.length > 0 || library) && (
           <SettingMatches matches={controls} library={library} space={space} />
         )}
-        <nav className="settings-directory" aria-label="Settings categories">
-          {matches.map((p) => (
-            <Link key={p.id} to="/settings/$section" params={{ section: p.id }}>
-              <span className="category-icon">
-                <p.icon size={20} />
-              </span>
-              <span>
-                <strong>{p.title}</strong>
-              </span>
-              <ChevronRight size={15} />
-            </Link>
-          ))}
-        </nav>
+        <SettingsDirectory matches={matches} />
         {!matches.length && !controls.length && !library && (
           <p role="status">
             No settings match “{query}”.{" "}
@@ -140,5 +128,45 @@ export function Settings({
         )}
       </section>
     </>
+  );
+}
+
+function SettingsDirectory({ matches }: { matches: ReturnType<typeof settingSections> }) {
+  return (
+    <nav className="settings-categories" aria-label="Settings categories">
+      {[
+        { name: "Your mailbox", ids: ["personal", "mail", "data"] },
+        { name: "Workspace", ids: ["mailboxes", "people", "integrations"] },
+        { name: "Installation", ids: ["operations", "about"] },
+      ].map((group) => {
+        const items = matches.filter((p) => group.ids.includes(p.id));
+        return (
+          items.length > 0 && (
+            <section key={group.name}>
+              <h2>{group.name}</h2>
+              <div className="settings-directory">
+                {items.map((p) => (
+                  <Link
+                    key={p.id}
+                    aria-label={p.title}
+                    to="/settings/$section"
+                    params={{ section: p.id }}
+                  >
+                    <span className="category-icon">
+                      <p.icon size={20} />
+                    </span>
+                    <span>
+                      <strong>{p.title}</strong>
+                      <small>{p.summary}</small>
+                    </span>
+                    <ChevronRight size={15} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )
+        );
+      })}
+    </nav>
   );
 }

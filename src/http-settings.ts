@@ -1,3 +1,4 @@
+import { attention } from "./ops/attention";
 import { attachmentLibrary } from "./ops/attachment-library";
 import { getSidebarLayout } from "./ops/sidebar-layout";
 import { combinedWork } from "./ops/combined-work";
@@ -29,6 +30,8 @@ export function readSettings(env: Bindings, user: User, url: URL) {
 }
 function readNamedSetting(env: Bindings, user: User, url: URL) {
   switch (url.pathname) {
+    case "/api/attention":
+      return attention(env, user);
     case "/api/users/erasure":
       return personErasure(env, user);
     case "/api/limits":

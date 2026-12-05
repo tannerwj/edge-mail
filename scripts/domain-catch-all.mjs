@@ -13,7 +13,7 @@ const same = (a, b) =>
   JSON.stringify(a.matchers) === JSON.stringify(b.matchers) &&
   JSON.stringify(a.actions) === JSON.stringify(b.actions);
 
-export function apexRoute({ domain, zone, worker, db, disconnect, apply }) {
+export function apexRoute({ domain, zone, worker, db, disconnect, apply, journal }) {
   const operations = ["email-routing", "rules", "catch-all"];
   const current = () => api(...operations, "get", "--zone", zone);
   const query = (sql, params) =>
@@ -64,7 +64,7 @@ export function apexRoute({ domain, zone, worker, db, disconnect, apply }) {
     "Another installation owns the catch-all",
   );
   assert.ok(same(fields(current()), live), "Catch-all changed after preview");
-  if (!same(live, wanted)) cf(args);
+  if (!same(live, wanted)) journal(() => cf(args));
   assert.ok(same(fields(current()), wanted), "Catch-all readback did not match");
   if (disconnect)
     query("DELETE FROM apex_route_ownership WHERE domain=? AND worker=?", [domain, worker]);

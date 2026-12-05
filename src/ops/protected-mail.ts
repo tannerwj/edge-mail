@@ -56,7 +56,7 @@ export async function saveProtected(
   const now = Date.now();
   const args = [id, user.id, user.id, box];
   const [saved] = await env.DB.batch<{ content: string }>([
-    env.DB.prepare(`UPDATE drafts SET content=json_patch(?,json_object('from',json_extract(content,'$.from'))),
+    env.DB.prepare(`UPDATE drafts SET content=json_patch(?,json_object('from',json_extract(content,'$.from'),'followUpDays',json_extract(content,'$.followUpDays'))),
       revision=revision+1,updated_at=? WHERE ${scope} AND revision=? AND ${marked} IS NULL
       AND COALESCE(json_extract(content,'$.subject'),'')='' AND COALESCE(json_extract(content,'$.body'),'')=''
       AND COALESCE(json_extract(content,'$.cc'),'')='' AND COALESCE(json_extract(content,'$.bcc'),'')=''

@@ -1,4 +1,5 @@
 import { Search, SlidersHorizontal, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useId, useRef, useState, type RefObject } from "react";
 import type { Box, Workspace } from "./api";
@@ -69,12 +70,17 @@ export function MailFilter({ box, view, space }: { box: Box; view: MailView; spa
 
   return (
     <div className="inbox-search">
+      <SearchScope id={scopeId} {...{ view, box, workspace: space, choose }} />
       <div className="mail-search-controls">
         <SearchInput
           {...{ input, scopeId }}
           value={words}
           active={!!view.q}
-          submit={() => change(collect())}
+          submit={(toggle) =>
+            toggle
+              ? void navigate(quickDestination(view, box.id, collect(), toggle))
+              : change(collect())
+          }
           clear={() => change("")}
         />
 
@@ -91,39 +97,36 @@ export function MailFilter({ box, view, space }: { box: Box; view: MailView; spa
           {filters.length > 0 && <span>{filters.length}</span>}
         </button>
       </div>
-      <div className="search-tools">
-        <SearchScope id={scopeId} {...{ view, box, workspace: space, choose }} />
-        {filters.length > 0 && (
-          <button
-            type="button"
-            className="quiet clear-filters"
-            onClick={() =>
-              change(
-                joinQuery(queryParts(input.current?.value ?? "").filter((part) => !isFilter(part))),
-              )
-            }
-          >
-            Clear filters
-          </button>
-        )}
-      </div>
       {filters.length > 0 && (
         <FilterChips
           filters={filters}
+          clear={() =>
+            change(
+              joinQuery(queryParts(input.current?.value ?? "").filter((part) => !isFilter(part))),
+            )
+          }
           edit={(position) => setPanel({ position })}
           remove={(token) => withoutFilter(view, box.id, parts, token)}
         />
       )}
       {panel &&
-        ("query" in panel ? (
-          <SearchFilters query={panel.query} apply={change} close={() => setPanel(undefined)} />
-        ) : (
-          <EditSearchFilter
-            part={filters[panel.position]}
-            replace={(token) => changeChip(panel.position, token)}
-            close={() => setPanel(undefined)}
-          />
-        ))}
+        createPortal(
+          "query" in panel ? (
+            <SearchFilters
+              query={panel.query}
+              terms
+              apply={change}
+              close={() => setPanel(undefined)}
+            />
+          ) : (
+            <EditSearchFilter
+              part={filters[panel.position]}
+              replace={(token) => changeChip(panel.position, token)}
+              close={() => setPanel(undefined)}
+            />
+          ),
+          document.body,
+        )}
     </div>
   );
 }
@@ -140,16 +143,18 @@ function SearchInput({
   scopeId: string;
   value: string;
   active: boolean;
-  submit: () => void;
+  submit: (toggle?: string) => void;
   clear: () => void;
 }) {
   return (
     <form
+      id="workspace-mail-search"
       className="mailsearch"
       role="search"
       onSubmit={(event) => {
         event.preventDefault();
-        submit();
+        const button = event.nativeEvent.submitter;
+        submit(button?.getAttribute("value") ?? undefined);
       }}
     >
       <input
@@ -160,7 +165,7 @@ function SearchInput({
         maxLength={1024}
         aria-label="Search mailbox"
         aria-describedby={scopeId}
-        placeholder="Search messages"
+        placeholder="Search mail"
         defaultValue={value}
       />
       {active && (
@@ -177,10 +182,12 @@ function SearchInput({
 
 function FilterChips({
   filters,
+  clear,
   edit,
   remove,
 }: {
   filters: QueryPart[];
+  clear: () => void;
   edit: (index: number) => void;
   remove: (token: string) => ReturnType<typeof destination>;
 }) {
@@ -208,6 +215,61 @@ function FilterChips({
           </span>
         );
       })}
+      <button className="quiet clear-filters" type="button" onClick={clear}>
+        Clear filters
+      </button>
+    </div>
+  );
+}
+
+const quickFilters = [
+  ["Unread", "is:unread"],
+  ["Starred", "is:starred"],
+  ["Has attachments", "has:attachment"],
+] as const;
+function toggleFilter(query: string, token: string, folder?: string) {
+  const terms = queryParts(query);
+  if (
+    folder &&
+    !terms.some((t) => t.key === "in") &&
+    !["search", "starred", "unread"].includes(folder)
+  )
+    terms.push(...queryParts("in:" + folder));
+  if (
+    (folder === "starred" || folder === "unread") &&
+    !terms.some((t) => t.token === "is:" + folder)
+  )
+    terms.push(...queryParts("is:" + folder));
+  const remaining = terms.filter((t) => t.token.toLowerCase() !== token);
+  return remaining.length < terms.length
+    ? joinQuery(remaining)
+    : [joinQuery(terms), token].filter(Boolean).join(" ");
+}
+function quickDestination(view: MailView, box: string, query: string, token: string) {
+  const q = toggleFilter(query, token, view.q ? undefined : view.folder || "inbox");
+  // Once the last quick filter is removed, restore the ordinary folder view.
+  const folder = /^in:(inbox|archive|spam|trash|sent|snoozed|follow-ups)$/.exec(q)?.[1];
+  if (folder && (view.view !== "unified" || ["inbox", "sent"].includes(folder)))
+    return destination({ ...view, box, folder, message: undefined, q: undefined });
+  return destination({ ...view, box, folder: undefined, message: undefined, q: q || undefined });
+}
+export function QuickFilters({ view }: { view: MailView }) {
+  const query =
+    view.q || (view.folder === "unread" || view.folder === "starred" ? "is:" + view.folder : "");
+  const active = new Set(queryParts(query).map((t) => t.token.toLowerCase()));
+  return (
+    <div className="quick-filters" role="group" aria-label="Quick filters">
+      {quickFilters.map(([label, token]) => (
+        <button
+          type="submit"
+          form="workspace-mail-search"
+          value={token}
+          key={token}
+          aria-pressed={active.has(token)}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

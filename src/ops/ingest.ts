@@ -28,7 +28,7 @@ export function receiptJob(key: string) {
   return { kind: "ingest", mailbox: match[1] } as const;
 }
 // Legacy receipts are replayed once when a new searchable metadata row is required.
-const indexedReceipt =
+export const indexedReceipt =
   "SELECT 1 FROM deliveries d JOIN message_metadata md ON md.message_id=d.message_id JOIN thread_members t ON t.mailbox_id=d.mailbox_id AND t.message_id=d.message_id JOIN reply_headers rh ON rh.message_id=d.message_id WHERE d.raw_key=?1 UNION ALL SELECT 1 FROM erased_objects WHERE key=?1 LIMIT 1";
 function addresses(values: Address[] = []) {
   return values
@@ -217,10 +217,23 @@ export async function ingest(env: IngestEnvironment, p: Principal, key: string) 
     if (arrival) await wakePush(arrival, id);
   }
 }
-export async function consume(batch: MessageBatch, env: Bindings) {
+export async function consume(
+  batch: MessageBatch,
+  env: Bindings,
+  processArchive: (env: Bindings, id: string) => Promise<void>,
+) {
   for (const item of batch.messages) {
     if (typeof item.body !== "string") {
       item.retry();
+      continue;
+    }
+    if (item.body.startsWith("import:")) {
+      try {
+        await processArchive(env, item.body.slice(7));
+        item.ack();
+      } catch {
+        item.retry({ delaySeconds: 120 });
+      }
       continue;
     }
     try {

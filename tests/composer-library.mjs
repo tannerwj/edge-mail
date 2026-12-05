@@ -58,6 +58,27 @@ export async function checkLibrary({ start, page, origin, box, json, request }) 
   await page.getByRole("button", { name: /Pickup Pickup notice/ }).click();
   await open("Use template");
   assert.equal(await page.getByLabel("Message", { exact: true }).inputValue(), body);
+  const message = page.getByLabel("Message", { exact: true });
+  const subject = page.getByLabel("Subject", { exact: true });
+  await subject.fill("Subject to keep");
+  for (const rich of [false, true]) {
+    if (rich) {
+      await open("Formatting");
+      await page.getByRole("group", { name: "Text formatting" }).waitFor();
+    }
+    await message.fill("Before  After");
+    for (let i = 0; i < " After".length; i++) await message.press("ArrowLeft");
+    await message.pressSequentially(";pick");
+    const option = page.getByRole("option", { name: /Pickup is ready/ });
+    await option.waitFor();
+    if (rich) await option.click();
+    else await message.press("Enter");
+    const expected = "Before " + body + " After";
+    if (rich) assert.equal((await message.locator("p").allTextContents()).join("\n"), expected);
+    else assert.equal(await message.inputValue(), expected);
+    assert.equal(await subject.inputValue(), "Subject to keep");
+    await page.getByRole("button", { name: "Options for orders@fiction.test in To" }).waitFor();
+  }
   await page.getByText("Saved", { exact: true }).last().waitFor();
   await start("box-owner@example.test");
   assert.deepEqual((await json(path + "/contact-groups")).groups, [

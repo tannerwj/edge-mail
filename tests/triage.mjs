@@ -125,7 +125,7 @@ export async function checkTriage({
   await page.getByRole("heading", { name: "All inboxes", exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname, "/inboxes");
   await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("link", { name: /Preferences/ }).click();
   await page.getByLabel("Color scheme").selectOption("dark");
   await page.getByLabel("Reading layout").selectOption("compact");

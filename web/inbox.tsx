@@ -1,19 +1,19 @@
+import { displaySubject, useMessageIntent, useWarmNextMessage } from "./message-query";
 import { MailListHeader } from "./mail-folder";
 import { ListActions } from "./list-actions";
 import { messagePerson } from "./recipient-header";
 import { RefreshCw, Paperclip, UserRoundCheck } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { api, inboxSchema, type Box, type Workspace } from "./api";
 import { destination, type MailView } from "./navigation";
-import { clearSearch, MailFilter } from "./mail-search";
+import { clearSearch, QuickFilters } from "./mail-search";
 import { BulkActions, useSelection } from "./bulk-actions";
 import { Reader } from "./reader";
 import { ConversationList } from "./conversation-list";
 import { useListWidth } from "./pane-divider";
 import { useMailGestures } from "./gestures";
-import { MailCommands } from "./commands";
 import { EmptyReader, SenderAvatar, Status, formatDate } from "./mail-display";
 
 const emptyFolders: Record<string, string> = {
@@ -88,12 +88,14 @@ function ConversationLink({
 }) {
   const selected = view.message;
   const target = m.mailbox_id || box?.id;
+  const intent = useMessageIntent(target, m.id);
   if (!target) return null;
   const person = messagePerson(m);
   const time = new Date(m.received_at);
   return (
     <Link
       {...destination({ ...view, box: target, message: m.id })}
+      {...intent}
       className={"item " + (selected === m.id ? "selected" : "")}
       data-unread={m.is_read ? undefined : true}
       aria-current={selected === m.id ? "page" : undefined}
@@ -122,7 +124,7 @@ function ConversationLink({
             </small>
           )}
           {m.starred ? "★ " : ""}
-          {m.subject || "(No subject)"}
+          {displaySubject(m.subject, m.message_count > 1)}
           {m.message_count > 1 ? " · " + m.message_count : ""}
         </b>
         <MessagePreview message={m} mailbox={mailbox} />
@@ -159,23 +161,34 @@ export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: 
   for (const mailbox of scope)
     names.set(mailbox.display_name, (names.get(mailbox.display_name) ?? 0) + 1);
   const { title, caption } = listHeading(box, view, scope);
-  const selection = useSelection();
   const navigate = useNavigate(),
     pane = useListWidth();
   const selected = view.message;
   const q = useConversations(box, view, unified);
   const gestures = useMailGestures(() => void q.refetch());
   const messages = useMemo(() => q.data?.pages.flatMap((p) => p.messages) || [], [q.data]);
-  async function moveMessage(direction: number) {
-    const index = Math.max(0, messages.findIndex((m) => m.id === selected) + direction);
-    const next =
-      messages[index] ??
-      (q.hasNextPage && index === messages.length
-        ? (await q.fetchNextPage()).data?.pages.at(-1)?.messages[0]
-        : undefined);
-    const target = next?.mailbox_id || box?.id;
-    if (next && target) await navigate(destination({ ...view, box: target, message: next.id }));
-  }
+  useWarmNextMessage(messages, selected, box);
+  const loaded = messages
+    .filter((m) => !unified || owners.get(m.mailbox_id || "")?.can_edit)
+    .map((m) => m.id);
+  const selection = useSelection(loaded);
+  useEffect(() => {
+    async function move(direction: number) {
+      const index = Math.max(0, messages.findIndex((m) => m.id === selected) + direction);
+      const next =
+        messages[index] ??
+        (q.hasNextPage && index === messages.length
+          ? (await q.fetchNextPage()).data?.pages.at(-1)?.messages[0]
+          : undefined);
+      const target = next?.mailbox_id || box?.id;
+      if (next && target) await navigate(destination({ ...view, box: target, message: next.id }));
+    }
+    function moveMessage(event: Event) {
+      if (event instanceof CustomEvent) void move(event.detail === 1 ? 1 : -1);
+    }
+    window.addEventListener("mail-move-message", moveMessage);
+    return () => window.removeEventListener("mail-move-message", moveMessage);
+  }, [box, messages, navigate, q, selected, view]);
   return (
     <div
       data-list-width={pane.width}
@@ -191,7 +204,6 @@ export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: 
               : caption + (!unified && box && !box.can_edit ? " · Read-only mailbox" : "")
           }
         >
-          <MailCommands move={(direction) => void moveMessage(direction)} />
           <button
             className="quiet"
             onClick={() => void q.refetch()}
@@ -204,15 +216,10 @@ export function Inbox({ box, view, space }: { box?: Box; view: MailView; space: 
         </MailListHeader>
         {box && (
           <>
-            <MailFilter box={box} view={view} space={space} />
+            <QuickFilters view={view} />
             {selection.active && (
               <div className="list-tools">
-                <BulkActions
-                  selection={selection}
-                  loaded={messages
-                    .filter((m) => !unified || owners.get(m.mailbox_id || "")?.can_edit)
-                    .map((m) => m.id)}
-                />
+                <BulkActions selection={selection} loaded={loaded} />
               </div>
             )}
           </>
@@ -282,7 +289,9 @@ function InboxRow({
             type="checkbox"
             aria-label={"Select message " + (m.subject || "(No subject)")}
             checked={selection.ids.includes(m.id)}
-            onChange={() => selection.toggle(m.id)}
+            onChange={(e) =>
+              selection.toggle(m.id, e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey)
+            }
           />
         </label>
       )}

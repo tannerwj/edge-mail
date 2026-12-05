@@ -13,7 +13,15 @@ function hide() {
   list.replaceChildren();
   status.textContent = "Checking this device…";
 }
+// Reconnect and a device-change notification can both validate before navigation commits.
+let returningToMail = false;
+function openWorkspace() {
+  if (returningToMail) return;
+  returningToMail = true;
+  location.replace("/app");
+}
 async function verifyConnection() {
+  if (returningToMail) return true;
   try {
     const response = await fetch("/api/offline/session", {
       redirect: "manual",
@@ -22,12 +30,12 @@ async function verifyConnection() {
     });
     if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
       await validate(await response.json());
-      location.replace("/app");
+      openWorkspace();
       return true;
     }
     if (response.type === "opaqueredirect" || [401, 403].includes(response.status)) {
       await forget();
-      location.replace("/app");
+      openWorkspace();
       return true;
     }
     await lock();

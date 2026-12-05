@@ -12,7 +12,8 @@ import {
   Undo2,
   Redo2,
 } from "lucide-react";
-import { DOMParser, DOMSerializer, type MarkType, type Node } from "@tiptap/pm/model";
+import { templateToken, type TemplateTrigger } from "./inline-template";
+import { DOMParser, DOMSerializer, Slice, type MarkType, type Node } from "@tiptap/pm/model";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { EditorState, Plugin, TextSelection, type Command } from "@tiptap/pm/state";
 import { keymap } from "@tiptap/pm/keymap";
@@ -40,6 +41,7 @@ type Props = {
   value: Body;
   change: (value: Body) => void;
   toolbar: boolean;
+  suggest: (trigger?: TemplateTrigger) => void;
   selection?: [number, number];
 };
 
@@ -119,6 +121,26 @@ export default class RichEditor extends Component<Props, { linkInput?: string }>
   private host = createRef<HTMLDivElement>();
   private editor?: EditorView;
   private emitted?: Body;
+  private suggest(view: EditorView) {
+    const { empty, $from, from } = view.state.selection;
+    const token =
+      empty && templateToken($from.parent.textBetween(0, $from.parentOffset, "\n", "\n"));
+    if (!token) return this.props.suggest();
+    this.props.suggest({
+      token,
+      insert: (body) => {
+        const state = view.state;
+        if (
+          state.selection.from !== from ||
+          state.doc.textBetween(from - token.length, from) !== token
+        )
+          return;
+        const slice = new Slice(documentFor({ body }).content, 1, 1);
+        view.dispatch(state.tr.replaceRange(from - token.length, from, slice).scrollIntoView());
+        view.focus();
+      },
+    });
+  }
   componentDidMount() {
     if (!this.host.current) return;
     const doc = documentFor(this.props.value);
@@ -146,6 +168,7 @@ export default class RichEditor extends Component<Props, { linkInput?: string }>
         const next = view.state.apply(tr);
         const changed = !next.doc.eq(view.state.doc);
         view.updateState(next);
+        if (changed || tr.selectionSet) this.suggest(view);
         if (changed) {
           this.emitted = contentOf(next.doc);
           this.props.change(this.emitted);

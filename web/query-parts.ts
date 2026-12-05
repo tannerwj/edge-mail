@@ -18,6 +18,7 @@ export function joinQuery(parts: QueryPart[]) {
 }
 
 const names: Record<string, string> = {
+  with: "Mail with",
   from: "From",
   to: "To",
   cc: "Cc",

@@ -7,6 +7,7 @@ const views: Record<string, string> = {
 import { Problem } from "../env";
 import { parseSearch, type SearchTerm } from "../search";
 const condition: Record<string, string> = {
+  with: "instr(char(10)||lower(coalesce(m.sender,'')||char(10)||coalesce(md.recipients,'')||char(10)||coalesce(md.cc,''))||char(10),char(10)||lower(?)||char(10))>0",
   from: "instr(lower(m.sender),lower(?))>0",
   domain: "lower(substr(m.sender,instr(m.sender,'@')+1))=lower(?)",
   to: "(instr(lower(md.recipients),lower(?))>0 OR EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id AND d.mailbox_id=m.mailbox_id AND instr(lower(d.envelope_to),lower(?))>0))",

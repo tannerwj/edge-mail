@@ -6,12 +6,12 @@ import { MarkOnOpen } from "./mark-on-open";
 import { RecipientHeader } from "./recipient-header";
 import { ArrowLeft } from "lucide-react";
 import { LeaveList } from "./leave-list";
-import { DraftRequest } from "./draft-request";
+import { displaySubject, messageQuery } from "./message-query";
+import { MessageLabels } from "./message-labels";
 import { ThreadDrafts } from "./thread-drafts";
-import React from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api, detailSchema, type Box } from "./api";
+import { type detailSchema, type Box } from "./api";
 import { attachmentRoute, destination, type MailView } from "./navigation";
 import { NewDraft } from "./drafts";
 import { Actions } from "./triage";
@@ -33,11 +33,7 @@ function backLabel(view: MailView) {
 }
 export function Reader({ box, id, view }: { box: Box; id: string; view: MailView }) {
   const fromAttachments = useLocation({ select: (l) => l.state.returnToAttachments });
-  const q = useQuery({
-    queryKey: ["message", box.id, id],
-    queryFn: () =>
-      api("mailboxes/" + box.id + "/messages/" + id).then((v) => detailSchema.parse(v)),
-  });
+  const q = useQuery(messageQuery(box.id, id));
   if (!q.data) return <Status error={q.error} />;
   const m = q.data;
   return (
@@ -67,45 +63,44 @@ export function Reader({ box, id, view }: { box: Box; id: string; view: MailView
         <Claim box={box} state={m.thread} />
       )}
       <div className="letter">
-        <h1>{m.subject || "(No subject)"}</h1>
-        {m.protection === "signed" && <p>Signed (not verified)</p>}
-        {m.protection === "encrypted" && <p>Encrypted, not supported</p>}
-        <RecipientHeader m={m} />
-        {m.deliveries.some((d) => d.envelope_to.toLowerCase() !== box.address.toLowerCase()) && (
-          <p className="delivery-context">
-            Delivered to {Array.from(new Set(m.deliveries.map((d) => d.envelope_to))).join(", ")}
-          </p>
-        )}
-        {m.conversation.length > 1 && <Conversation key={id} box={box} view={view} message={m} />}
-        {m.protectedMail && (
-          <ProtectedSent key={m.id} box={box.id} id={m.id} {...m.protectedMail} />
-        )}
-        <MessageContent message={m} box={box} />
-        {m.deliveryStatus.length > 0 && (
-          <div aria-label="Delivery status">
-            {m.deliveryStatus.map((row) => (
-              <p key={row.kind}>
-                {row.kind === "bounced" || row.kind === "failed" || row.kind === "rejected"
-                  ? "Message not delivered"
-                  : row.kind === "complained"
-                    ? "Spam complaint"
-                    : row.kind.charAt(0).toUpperCase() + row.kind.slice(1)}{" "}
-                · {row.recipients} {row.recipients === 1 ? "recipient" : "recipients"}
-              </p>
-            ))}
-          </div>
-        )}
-        {m.unsubscribeHost && (
-          <LeaveList key={m.id} box={box.id} id={m.id} host={m.unsubscribeHost} />
-        )}
+        <header className="thread-title">
+          <h1>{displaySubject(m.subject, m.conversation.length > 1)}</h1>
+          <MessageLabels box={box} message={m} />
+        </header>
+        <Conversation key={id} box={box} view={view} message={m}>
+          {m.protection === "signed" && <p>Signed (not verified)</p>}
+          {m.protection === "encrypted" && <p>Encrypted, not supported</p>}
+          <RecipientHeader m={m} />
+          {m.deliveries.some((d) => d.envelope_to.toLowerCase() !== box.address.toLowerCase()) && (
+            <p className="delivery-context">
+              Delivered to {Array.from(new Set(m.deliveries.map((d) => d.envelope_to))).join(", ")}
+            </p>
+          )}
+          {m.protectedMail && (
+            <ProtectedSent key={m.id} box={box.id} id={m.id} {...m.protectedMail} />
+          )}
+          <MessageContent message={m} box={box} />
+          {m.deliveryStatus.length > 0 && (
+            <div aria-label="Delivery status">
+              {m.deliveryStatus.map((row) => (
+                <p key={row.kind}>
+                  {row.kind === "bounced" || row.kind === "failed" || row.kind === "rejected"
+                    ? "Message not delivered"
+                    : row.kind === "complained"
+                      ? "Spam complaint"
+                      : row.kind.charAt(0).toUpperCase() + row.kind.slice(1)}{" "}
+                  · {row.recipients} {row.recipients === 1 ? "recipient" : "recipients"}
+                </p>
+              ))}
+            </div>
+          )}
+          {m.unsubscribeHost && (
+            <LeaveList key={m.id} box={box.id} id={m.id} host={m.unsubscribeHost} />
+          )}
+        </Conversation>
       </div>
       {!!box.can_edit && m.protection !== "pgp" && (
-        <ReplyTools
-          box={box}
-          id={id}
-          thread={m.thread?.thread_id}
-          requestable={m.folder !== "sent"}
-        />
+        <ReplyTools box={box} id={id} thread={m.thread?.thread_id} />
       )}
     </article>
   );
@@ -143,17 +138,7 @@ function MessageContent({
   );
 }
 
-function ReplyTools({
-  box,
-  id,
-  thread,
-  requestable,
-}: {
-  box: Box;
-  id: string;
-  thread?: string;
-  requestable: boolean;
-}) {
+function ReplyTools({ box, id, thread }: { box: Box; id: string; thread?: string }) {
   return (
     <>
       <div className="compose-actions">
@@ -168,9 +153,6 @@ function ReplyTools({
         ))}
       </div>
       {thread && <ThreadDrafts box={box} thread={thread} />}
-      {requestable && thread && (
-        <DraftRequest key={thread} box={box.id} thread={thread} message={id} />
-      )}
     </>
   );
 }

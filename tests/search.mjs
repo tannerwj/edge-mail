@@ -5,6 +5,12 @@ import assert from "node:assert/strict";
 import { parseSearch } from "../src/search.ts";
 const now = Date.UTC(2026, 10, 23, 12);
 const terms = (q) => parseSearch(q, now);
+// A partial address or a quoted list must never broaden correspondent history.
+assert.deepEqual(terms("with:Casey+orders@Example.test"), [
+  { key: "with", value: "casey+orders@example.test", negative: false },
+]);
+for (const invalid of ["with:casey", 'with:"x@example.test y@example.test"'])
+  assert.throws(() => terms(invalid));
 assert.deepEqual(terms('from:Jane subject:"two words" -"quoted phrase"'), [
   { key: "from", value: "Jane", negative: false },
   { key: "subject", value: "two words", negative: false },

@@ -78,6 +78,8 @@ const conversationFields = {
     z.object({
       id: z.string(),
       subject: z.string(),
+      snippet: z.optional(z.string()),
+      sender_name: z.optional(z.nullable(z.string())),
       received_at: z.string(),
       sender: z.string(),
       is_read: z.number(),

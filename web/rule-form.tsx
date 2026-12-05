@@ -19,7 +19,6 @@ const filingActions = [
 ] as const;
 
 function buildActions(action: string, data: FormData) {
-  if (action === "request_draft") return [{ kind: "label", value: "Agent reply requested" }];
   if (["agent_notify", "notify", "webhook"].includes(action))
     return [{ kind: action, target: data.get("target") }];
   if (action === "snooze") return [{ kind: "snooze", minutes: Number(data.get("minutes")) }];
@@ -226,7 +225,6 @@ export function RuleForm({
         When matched
         <select value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="label">Add label</option>
-          <option value="request_draft">Request draft from an external agent</option>
           <option value="snooze">Snooze message</option>
           {canNotify && (
             <>

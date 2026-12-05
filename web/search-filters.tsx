@@ -25,12 +25,20 @@ function withFilters(data: FormData, remaining: QueryPart[]) {
     const quoted = ["from", "to", "subject", "label"].includes(key);
     return [key + ":" + (quoted ? '"' + value.trim() + '"' : value)];
   });
-  return [...remaining.map(({ token }) => token), ...added].join(" ");
+  const terms = data.get("terms");
+  return [typeof terms === "string" ? terms.trim() : joinQuery(remaining), ...added]
+    .filter(Boolean)
+    .join(" ");
 }
 
-type Props = { query: string; apply: (query: string) => void; close: () => void };
+type Props = {
+  terms?: boolean;
+  query: string;
+  apply: (query: string) => void;
+  close: () => void;
+};
 
-export function SearchFilters({ query, apply, close }: Props) {
+export function SearchFilters({ query, apply, close, terms }: Props) {
   const parts = queryParts(query);
   const { values, remaining } = filterFields(parts);
   const [error, setError] = useState("");
@@ -50,6 +58,17 @@ export function SearchFilters({ query, apply, close }: Props) {
           }
         }}
       >
+        {terms && (
+          <label>
+            Search terms
+            <input
+              type="search"
+              name="terms"
+              maxLength={1024}
+              defaultValue={joinQuery(remaining)}
+            />
+          </label>
+        )}
         <div className="filter-grid">
           <label>
             From <input name="from" defaultValue={values.from} pattern={'[^"]*'} />

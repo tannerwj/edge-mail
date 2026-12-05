@@ -1,3 +1,4 @@
+import { recorded } from "./route-journal.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { api, pages } from "./cloud-cli.mjs";
@@ -114,13 +115,26 @@ export function senderPlan(zones, worker, from, mailbox, queues) {
     queueName,
     apply: async () => {
       if (row) return;
-      api(...prefix, "create", ...args);
-      for (let attempt = 0; attempt < 30; attempt++) {
-        if (!(preview().errors ?? []).length) return;
-        await sleep(2000);
-      }
-      throw Error(
-        "Sending DNS is still propagating. Repeat the installation with the same addresses.",
+      await recorded(
+        {
+          domain,
+          zone: zone.id,
+          zoneName: zone.name,
+          worker,
+          kind: "dns",
+          names: [...new Set(plan.records.map((r) => r.name))],
+          types: [...new Set(plan.records.map((r) => r.type))],
+        },
+        async () => {
+          api(...prefix, "create", ...args);
+          for (let attempt = 0; attempt < 30; attempt++) {
+            if (!(preview().errors ?? []).length) return;
+            await sleep(2000);
+          }
+          throw Error(
+            "Sending DNS is still propagating. Repeat the installation with the same addresses.",
+          );
+        },
       );
     },
   };

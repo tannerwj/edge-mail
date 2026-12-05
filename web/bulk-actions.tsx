@@ -1,14 +1,24 @@
 import { Archive, Trash2 } from "lucide-react";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { fileMessages, refreshMail } from "./triage-notice";
 
-export function useSelection() {
+export function useSelection(loaded: string[]) {
   const [ids, setIds] = useState<string[]>([]);
+  const anchor = useRef<string | undefined>(undefined);
   function close() {
+    anchor.current = undefined;
     setIds([]);
   }
-  function toggle(id: string) {
+  function toggle(id: string, extend: boolean) {
+    const first = anchor.current ? loaded.indexOf(anchor.current) : -1;
+    const last = loaded.indexOf(id);
+    if (extend && first >= 0 && last >= 0) {
+      const range = loaded.slice(Math.min(first, last), Math.max(first, last) + 1);
+      setIds((old) => [...new Set([...old, ...range])].slice(0, 200));
+      return;
+    }
+    anchor.current = id;
     setIds((old) =>
       old.includes(id)
         ? old.filter((value) => value !== id)

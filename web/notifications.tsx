@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import * as z from "zod/mini";
 import { api } from "./api";
 const statusSchema = z.object({
@@ -98,54 +98,5 @@ export function NotificationSettings() {
       )}
       <p role="status">{status}</p>
     </details>
-  );
-}
-const notice = z.object({
-  audit_id: z.string(),
-  mailbox_id: z.string(),
-  address: z.string(),
-  name: z.string(),
-});
-export function ChangeNotices() {
-  const client = useQueryClient(),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const q = useQuery({
-    queryKey: ["egress-notices"],
-    refetchInterval: 30000,
-    queryFn: async () => z.array(notice).parse(await api("notices")),
-  });
-  async function act(n: z.infer<typeof notice>, undo: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      if (undo) await api("mailboxes/" + n.mailbox_id + "/activity/" + n.audit_id, {});
-      await api("notices/" + n.audit_id + "/ack", {});
-      await client.invalidateQueries({ queryKey: ["egress-notices"] });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not update this change");
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (!q.data?.length) return null;
-  return (
-    <section aria-label="Mail forwarding and security changes">
-      {q.data.map((n) => (
-        <div role="status" key={n.audit_id}>
-          <strong>Mail egress changed</strong>
-          <p>
-            {n.name} changed an automatic delivery rule for {n.address}.
-          </p>
-          <button disabled={busy} onClick={() => void act(n, true)}>
-            Undo change
-          </button>{" "}
-          <button disabled={busy} onClick={() => void act(n, false)}>
-            Acknowledge
-          </button>
-        </div>
-      ))}
-      {error && <p role="alert">{error}</p>}
-    </section>
   );
 }

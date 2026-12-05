@@ -112,7 +112,7 @@ export function FormattedBody({
   );
 }
 
-function PlainBody({ text }: { text: string }) {
+export function PlainBody({ text }: { text: string }) {
   // Only collapse a continuous quoted suffix. Inline answers stay readable.
   const lines = text.trimEnd().split("\n");
   let first = lines.length;

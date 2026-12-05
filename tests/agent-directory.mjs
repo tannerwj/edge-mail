@@ -61,7 +61,9 @@ export async function checkAgentDirectory({ read, call, json, raw, box, child })
   );
   assert.ok(dest);
   assert.equal(dest.verified_at, null);
-  assert.ok((await json("/api/notices")).some((n) => n.name === "Restricted directory"));
+  const notice = (await json("/api/notices")).find((n) => n.name === "Restricted directory");
+  assert.equal(notice?.op, "egress_destination_add");
+  assert.equal(notice.reversible, 0);
   console.log(
     "PASS · scoped agent cannot list the instance or revoke a sibling, an administrator creates a domain, mailbox and member, and human approval registers an unverified destination and notifies its owner",
   );

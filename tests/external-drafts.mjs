@@ -33,7 +33,8 @@ async function createRuleAndGrant({ box, origin, page }) {
   await page.getByLabel("Rule name").fill("External pickup drafts");
   await page.getByLabel("Match on").selectOption("subject");
   await page.getByLabel("Match value").fill("Review fixture pickup");
-  await page.getByLabel("When matched").selectOption("request_draft");
+  await page.getByLabel("When matched").selectOption("label");
+  await page.getByLabel("Rule label").fill(label);
   await page.getByRole("button", { name: "Save rule" }).click();
   await page.getByText("Rule saved.", { exact: true }).waitFor();
   await page.goto(origin + "/settings/integrations");

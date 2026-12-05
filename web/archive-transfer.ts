@@ -1,7 +1,7 @@
 import { Zip, ZipPassThrough } from "fflate";
 import * as z from "zod/mini";
 import { api } from "./api";
-import { archiveEntries, quoteFrom } from "./mbox";
+import { quoteFrom } from "./mbox";
 const item = z.object({
   id: z.string(),
   sender: z.string(),
@@ -18,39 +18,6 @@ async function checked(url: string, init?: RequestInit) {
   const res = await fetch(url, { ...init, redirect: "error" });
   if (!res.ok) throw Error((await res.json()).error || "Archive request failed");
   return res;
-}
-function uploadOriginal(box: string, body: Blob, metadata?: { from: string; date: string }) {
-  const headers = new Headers({ "content-type": "message/rfc822" });
-  if (metadata) {
-    headers.set(
-      "x-archive-from",
-      /^[\x21-\x7e]{1,254}$/.test(metadata.from) ? metadata.from : "MAILER-DAEMON",
-    );
-    headers.set("x-archive-date", metadata.date);
-  }
-  return checked("/api/mailboxes/" + box + "/archive", { method: "POST", headers, body });
-}
-
-export async function importArchive(box: string, files: File[], tick: Tick) {
-  let count = 0;
-  for (const file of files) {
-    try {
-      if (/\.eml$/i.test(file.name)) {
-        await uploadOriginal(box, file);
-        tick(++count);
-      } else {
-        for await (const msg of archiveEntries(file)) {
-          await uploadOriginal(box, msg.body, msg);
-          tick(++count);
-        }
-      }
-    } catch (error) {
-      throw Error(
-        file.name + ": " + (error instanceof Error ? error.message : "Import interrupted"),
-        { cause: error },
-      );
-    }
-  }
 }
 async function sink(name: string) {
   const picker = (

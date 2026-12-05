@@ -237,8 +237,8 @@ function Editor({
   const identityReady = !!identities.data?.some(
     (identity) => !content.from || identity.from === content.from,
   );
-  const { delay, setDelay, submitting, canSend, send, discard, reminder, setReminder } =
-    useDraftActions(box, draft, editor, controls, { uploading, identityReady });
+  const actions = useDraftActions(box, draft, editor, controls, { uploading, identityReady });
+  const { submitting, send, reminder, setReminder } = actions;
   async function dismiss() {
     if (moving || uploading || submitting) return;
     await save();
@@ -286,7 +286,7 @@ function Editor({
                   />
                 }
               />
-              <Formatting value={content} showTools={formatting} change={update} />
+              <Formatting box={box.id} value={content} showTools={formatting} change={update} />
               <div className="compose-accessories">
                 <ComposeFiles
                   box={box.id}
@@ -320,12 +320,7 @@ function Editor({
               formatting,
               setFormatting,
               uploading,
-              submitting,
-              canSend,
-              send,
-              delay,
-              setDelay,
-              discard,
+              ...actions,
               attach: () =>
                 filesRef.current?.querySelector<HTMLInputElement>("input[type=file]")?.click(),
             }}

@@ -5,7 +5,7 @@ import { type User } from "./access";
 import { owning, owner } from "./destinations";
 import { MAX_RAW, type Receipt } from "./receipt";
 import { permitted } from "../content-ticket";
-import { ingest, receiptJob } from "./ingest";
+import { ingest, receiptJob, indexedReceipt } from "./ingest";
 
 async function messageBytes(req: Request) {
   if (req.headers.get("content-type") !== "message/rfc822")
@@ -24,6 +24,7 @@ async function storeImport(
   receipt: Receipt,
   key: string,
   bytes: Uint8Array<ArrayBuffer>,
+  source?: string,
 ) {
   if (
     !(await reserveReceipt(env, receipt.mailbox, {
@@ -36,25 +37,36 @@ async function storeImport(
     }))
   )
     throw new Problem(409, "Mailbox storage limit reached");
-  await env.MAIL.put(key, bytes, {
+  return env.MAIL.put(key, bytes, {
     onlyIf: { etagDoesNotMatch: "*" },
     httpMetadata: { contentType: "message/rfc822" },
-    customMetadata: { receipt: JSON.stringify(receipt) },
+    customMetadata: { receipt: JSON.stringify(receipt), ...(source ? { source } : {}) },
   });
 }
-async function importMessage(env: Bindings, user: User, box: string, req: Request) {
+function importDate(bytes: Uint8Array, fallbackDate: string | null) {
+  const headers = new TextDecoder().decode(bytes.subarray(0, 65536)).split(/\r?\n\r?\n/, 1)[0];
+  if (!/^[\w-]+:[^\r\n]*/m.test(headers)) throw new Problem(400, "Message headers are missing");
+  const date = Date.parse(/^Date:[ \t]*(.+)$/im.exec(headers)?.[1] || "");
+  const fallback = Date.parse(fallbackDate || "");
+  const at = new Date(
+    Number.isFinite(date) ? date : Number.isFinite(fallback) ? fallback : 0,
+  ).toISOString();
+  return { at, date };
+}
+export async function importOriginal(
+  env: Bindings,
+  user: User,
+  box: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  { from, fallbackDate, source }: { from: string; fallbackDate: string | null; source?: string },
+) {
   const address = await env.DB.prepare("SELECT address FROM mailboxes WHERE id IN (" + owning + ")")
     .bind(user.id, box)
     .first<string>("address");
   if (!address) throw new Problem(403, "Mailbox owner required");
-  const bytes = await messageBytes(req);
-  const headers = new TextDecoder().decode(bytes.subarray(0, 65536)).split(/\r?\n\r?\n/, 1)[0];
-  if (!/^[\w-]+:[^\r\n]*/m.test(headers)) throw new Problem(400, "Message headers are missing");
-  const date = Date.parse(/^Date:[ \t]*(.+)$/im.exec(headers)?.[1] || "");
-  const fallback = Date.parse(req.headers.get("x-archive-date") || "");
-  const at = new Date(
-    Number.isFinite(date) ? date : Number.isFinite(fallback) ? fallback : 0,
-  ).toISOString();
+  if (!bytes.length || bytes.length > MAX_RAW)
+    throw new Problem(413, "Invalid archived message size");
+  const { at, date } = importDate(bytes, fallbackDate);
   const id = createHash("sha256")
     .update(box)
     .update(bytes)
@@ -66,8 +78,12 @@ async function importMessage(env: Bindings, user: User, box: string, req: Reques
     "raw/" + box + "/" + keyDate.slice(0, 4) + "/" + keyDate.slice(5, 7) + "/" + id + ".eml";
   const erased = () =>
     env.DB.prepare("SELECT id FROM erased_objects WHERE key=?").bind(key).first();
-  if (await erased()) return Response.json({ id, erased: true });
-  const from = req.headers.get("x-archive-from") || "";
+  if (await erased()) return { id, erased: true, skipped: true };
+  const prior = async () => ({
+    id,
+    skipped: !source || (await env.MAIL.head(key))?.customMetadata?.source !== source,
+  });
+  if (await env.DB.prepare(indexedReceipt).bind(key).first()) return prior();
   const receipt: Receipt = {
     id,
     mailbox: box,
@@ -79,15 +95,15 @@ async function importMessage(env: Bindings, user: User, box: string, req: Reques
     at,
     auth: {},
   };
-  await storeImport(env, receipt, key, bytes);
+  const created = await storeImport(env, receipt, key, bytes, source);
   await ingest(env, receiptJob(key), key);
   if (await erased()) {
     await env.DB.prepare("UPDATE erased_objects SET done=0,due=0 WHERE key=? AND done=1")
       .bind(key)
       .run();
-    return Response.json({ id, erased: true });
+    return { id, erased: true, skipped: true };
   }
-  return Response.json({ id });
+  return created ? { id, skipped: false } : prior();
 }
 async function exportPage(env: Bindings, user: User, box: string, url: URL) {
   const after = url.searchParams.get("after") || "";
@@ -111,7 +127,15 @@ export async function archiveTransfer(
   part: string | undefined,
   url: URL,
 ) {
-  if (req.method === "POST" && !part) return importMessage(env, user, box, req);
+  if (req.method === "POST" && !part) {
+    await owner(env, user, box);
+    return Response.json(
+      await importOriginal(env, user, box, await messageBytes(req), {
+        from: req.headers.get("x-archive-from") || "",
+        fallbackDate: req.headers.get("x-archive-date"),
+      }),
+    );
+  }
   if (req.method !== "GET") throw new Problem(405, "Unknown archive operation");
   await owner(env, user, box);
   if (!part) return exportPage(env, user, box, url);

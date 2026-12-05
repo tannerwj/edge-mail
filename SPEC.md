@@ -645,6 +645,7 @@ Procedures are in [DEPLOY](DEPLOY.md#upgrade-and-recover). Invariants:
   thread, the Sent copy and private Bcc, absence of a deleted message whose
   raw object is locked, rejection of a revoked grant, and zero outbound
   effects.
+- Resumable archive jobs stage bounded file parts in temporary R2 storage. The ingest queue indexes historical originals after upload, rechecks mailbox ownership and advances a durable cursor. Snapshots exclude staged files and jobs.
 - **Export and import** mbox or `.eml`, plus JSON for labels and rules
   ([USING](docs/USING.md#move-mail-between-providers)).
 
@@ -721,8 +722,9 @@ anything that copies mail out *from now on* (a forward or resend destination,
 a webhook URL, a forward rule, or an auto-reply), the action goes through,
 and:
 - the owner gets a **push notification immediately**
-- the UI shows an **"egress changed" banner** until someone acknowledges or
-  undoes it
+- the top bar shows a pending count until an owner acknowledges or undoes the
+  changes. **Delivery changes** groups them by mailbox and identifies the agent,
+  action and time. Undo is available for current reversible changes
 - the change appears in the audit view with one-click revoke
 
 **API tokens** use the same scopes for headless agents. They're hashed at
@@ -791,6 +793,8 @@ and every send takes an `idempotency_key` and returns an outbox id.
 Held items land in an **Approvals** view, with Web Push to the owner.
 Approve or reject with one click. Everything is audited, and approved items
 record who decided.
+
+Held send reviews support a subject and body correction. Each edit advances the review revision. Approval checks the version the reviewer previewed, alongside the existing grant and outbox checks.
 
 ### 9.5 REST and webhooks
 
@@ -940,7 +944,9 @@ describe the shipped UI. Requirements that carry design constraints:
 - **Admin "needs attention":** ingest failures, uncertain sends, missed
   forwards, complaints, a schema version behind the code, missing bindings
   and snapshot progress.
-- ⌘K command palette and Gmail-like keyboard shortcuts.
+- The workspace remembers the last accessible list, folder and search scope per account on each device. On phones, scrolling down the conversation list folds the search controls and scrolling up restores them. Shift-click adds a range of editable messages to the current selection, up to 200 total.
+- A personal label or saved search can appear beside Inbox. Compose offers reply-conditional reminders after one, three or seven days, measured from successful dispatch.
+- The workspace command palette supports mailbox folders and individual settings. Search scopes and one-click status and attachment filters share the top-bar query. The `with:` operator matches an exact From, To or Cc address across readable mailboxes. In Compose, semicolon completion inserts saved reply text at the cursor in both editor modes.
 - Bulk select across pages (capped).
 - Optional unsubscribe center grouping eligible incoming lists (not built).
 - Light and dark mode, and accessible: tests target roles and labels.
@@ -1197,7 +1203,7 @@ upgrade, rollback, backups, recovery, usage and AUP). Constraints it must keep:
 - **Daily snapshots** plus a restore drill (§8.5).
 - **Persistent egress always notifies** the owner (§9.2).
 - **AI features:** model access is configured in external agents; Edge Mail
-  provides mailbox-scoped context, draft requests and human review.
+  provides mailbox-scoped context and draft APIs for external clients. The reader shows actual drafts for human review. Generation prompts and pending-agent states belong in the external client.
 - **Catch-all:** reject unknown addresses, with catch-all opt-in per
   dedicated apex domain.
 - **Retention:** keep forever. Spam and Trash purge after 30 days.

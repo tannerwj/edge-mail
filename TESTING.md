@@ -4,7 +4,9 @@ Use Node 24 and the pnpm version in package.json. Install dependencies from the 
 
 The browser journeys cover a mailbox owner importing zones, an editor composing a reply, a reader opening shared mail, a domain administrator managing scoped addresses, an invited person losing access, and a connected agent requesting consent. Recovery checks cover deletion, restore and replay. Desktop and phone views are both exercised.
 
-### Mailbox persona checks
+Run `node tests/route-undo.mjs` for the operator rollback journey against a disposable Cloudflare CLI fixture. After `pnpm build`, run `node tests/workspace-improvements.mjs` for concurrent approval edits, mail CLI commands, attention navigation, workspace search filters, grouped delivery notices on desktop and phone, opening Settings after the tab’s build assets retire, a resumed multipart upload and background indexing with the browser closed.
+
+## Mailbox persona checks
 
 | Role                   | Browser task                                                                                        | Expected outcome                                                                                                                                   |
 | ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -34,7 +34,7 @@ const withAgents = [
   "triage_undo",
   "agent_code_usage",
 ] as const;
-export const migration = "0048_mailbox_sending_identities.sql";
+export const migration = "0049_archive_jobs.sql";
 const withScreening = [
   ...withAgents,
   "mailbox_screening",
@@ -121,6 +121,7 @@ const inventories: Record<string, readonly (typeof tables)[number][]> = {
   "0045_delivery_reasons.sql": withReasons,
   "0046_agent_audit_targets.sql": withAudit,
   "0047_mailbox_labels.sql": withLabels,
+  "0048_mailbox_sending_identities.sql": tables,
   [migration]: tables,
 };
 export function snapshotTables(version: string) {
@@ -131,6 +132,7 @@ export function snapshotTables(version: string) {
 
 // Derived classifier frequencies and short-lived login material are rebuilt or revoked on recovery.
 export const ephemeralTables = new Set([
+  "archive_jobs",
   "protected_mail",
   "quota_usage",
   "quota_reservations",

@@ -24,6 +24,11 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   await checkComposeActions({ page, origin, box, json, request });
   const id = await make("Order update");
   await page.goto(origin + "/mailboxes/" + box + "/drafts/" + id);
+  const chooseFollowUp = async () => {
+    await page.getByRole("button", { name: "Remind me if no reply", exact: true }).click();
+    await page.getByRole("button", { name: "3 days after sending", exact: true }).click();
+  };
+  await chooseFollowUp();
   await page.getByRole("button", { name: "Send to capture" }).click();
   await page.getByRole("button", { name: "Undo send" }).click();
   await page
@@ -32,6 +37,15 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
     .waitFor();
   const restored = new URL(page.url()).pathname.split("/").at(-1);
   assert.notEqual(restored, id);
+  assert.equal((await json(drafts + "/" + restored)).content.followUpDays, 3);
+  assert.equal(
+    sql(
+      "SELECT count(*) n FROM thread_state WHERE thread_id='" +
+        id +
+        "' AND follow_up_at IS NOT NULL",
+    )[0].n,
+    0,
+  );
   assert.equal((await json(drafts + "/" + restored)).content.bcc, "private@outside.test");
   assert.equal((await json(out + id)).state, "cancelled");
   assert.equal((await json(out + id, { action: "undo" })).id, restored);
@@ -86,6 +100,7 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   const sent = await make("Confirming the order");
   const attachmentBytes = Buffer.from([0, 255, 1, 2, 3, 128, 10, 13]);
   await page.goto(origin + "/mailboxes/" + box + "/drafts/" + sent);
+  await chooseFollowUp();
   await page.getByLabel("Add files").setInputFiles({
     name: "réceipt.bin",
     mimeType: "application/octet-stream",
@@ -98,6 +113,7 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   );
   await page.reload();
   await page.getByRole("button", { name: "Remove réceipt.bin" }).waitFor();
+  await page.getByRole("button", { name: "Remind me if no reply in 3 days" }).waitFor();
   const source = await json(drafts + "/" + sent);
   const invalid = await make("Wrong draft attachment");
   await json(drafts + "/" + invalid, { revision: 2, content: source.content });
@@ -120,11 +136,28 @@ export async function checkOutbox({ origin, page, json, request, box, start, sql
   assert.equal(held.state, "held");
   assert.equal(held.attempts, 0);
   assert.equal(held.due_ms, next);
+  assert.equal(
+    sql(
+      "SELECT count(*) n FROM thread_state WHERE thread_id='" +
+        sent +
+        "' AND follow_up_at IS NOT NULL",
+    )[0].n,
+    0,
+  );
   for (let i = 0; i < 100 && (await json(out + sent)).state === "held"; i++) await sleep(200);
   for (let i = 0; i < 80 && (await json(out + sent)).state === "claimed"; i++) await sleep(200);
   const receipt = await json(out + sent);
   assert.equal(receipt.state, "sent", JSON.stringify(receipt));
   assert.equal(receipt.attempts, 1);
+  const [reminder] = sql(
+    "SELECT follow_up_at,if_no_reply FROM thread_state WHERE thread_id='" + sent + "'",
+  );
+  assert.equal(reminder.if_no_reply, 1);
+  assert.ok(
+    reminder.follow_up_at >= next + 3 * 86400000 &&
+      reminder.follow_up_at <= Date.now() + 3 * 86400000,
+  );
+
   assert.equal(receipt.provider_id, "capture-" + sent);
   assert.equal((await json(out + id)).state, "cancelled");
   assert.equal((await request(out + sent, { action: "cancel" })).status, 409);

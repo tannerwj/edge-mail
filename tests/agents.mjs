@@ -237,8 +237,9 @@ export async function checkAgents({ page, origin, start, box, privateBox, root, 
     },
   });
   await page.reload();
-  const banner = page.getByRole("region", { name: "Mail forwarding and security changes" });
-  await banner.getByText("Mail egress changed").waitFor();
+  await page.getByRole("button", { name: /pending delivery change/ }).click();
+  const panel = page.getByRole("dialog", { name: "Delivery changes" });
+  await panel.getByText("Away for the afternoon").waitFor();
   if (process.env.EDGE_MAIL_NATIVE_PUSH === "1") {
     await page.waitForFunction(
       async () => {
@@ -252,8 +253,9 @@ export async function checkAgents({ page, origin, start, box, privateBox, root, 
     );
     console.log("PASS · independently provisioned browser received native egress notification");
   }
-  await banner.getByRole("button", { name: "Undo change" }).click();
-  await banner.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "Undo change" }).click();
+  await panel.getByText("No pending delivery changes").waitFor();
+  await panel.getByRole("button", { name: "Close delivery changes" }).click();
   const restored = (await json("/api/mailboxes/" + box + "/rules")).find(
     (r) => r.rule_id === away.id,
   );

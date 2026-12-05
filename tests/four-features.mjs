@@ -126,11 +126,14 @@ export async function fourFeatures({ page, go, role, boxes, json, request, start
   const threadRow = list.getByRole("link", { name: /Packing checklist/i });
   await go(prefix + "/inbox");
   await threadRow.first().click();
-  await page.getByText("Conversation · 2 messages").click();
-  await role("button", "Expand Packing checklist").click();
+  await role("region", "Conversation history").waitFor();
+  await page
+    .getByRole("button", { name: /^Expand message from / })
+    .filter({ hasText: "First checklist body." })
+    .click();
   await page.getByText("First checklist body.", { exact: true }).waitFor();
   const readerUrl = page.url();
-  await role("button", "Collapse Packing checklist").click();
+  await page.getByRole("button", { name: /^Collapse message from / }).click();
   assert.equal(page.url(), readerUrl);
   const latest = (await json(api + "/messages?group=thread")).messages.find((m) =>
     m.subject.includes("Packing checklist"),
@@ -189,11 +192,14 @@ export async function fourFeatures({ page, go, role, boxes, json, request, start
   assert.equal(await role("button", "Conversation actions").count(), 0);
   await swipe(page, threadRow, false);
   await threadRow.click();
-  await role("heading", "Re: Packing checklist").waitFor();
+  await role("heading", "Packing checklist").waitFor();
   assert.equal(await role("button", "Claim conversation").count(), 0);
   assert.equal((await request(claimPath, { action: "release" })).status, 403);
-  await page.getByText("Conversation · 2 messages").click();
-  await role("button", "Expand Packing checklist").click();
+  await role("region", "Conversation history").waitFor();
+  await page
+    .getByRole("button", { name: /^Expand message from / })
+    .filter({ hasText: "First checklist body." })
+    .click();
   await page.getByText("First checklist body.", { exact: true }).waitFor();
   assert.equal((await json(api + "/messages/" + latest.thread_id)).is_read, 0);
   await role("link", "Jump to latest unread").click();

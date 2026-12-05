@@ -56,9 +56,15 @@ export async function checkDraftRequestTracking(fixture, token, message, thread)
     (await json(base + "/thread-drafts/" + thread)).every((draft) => draft.id !== initial.id),
   );
   await page.goto(origin + "/mailboxes/" + box + "/inbox/messages/" + message);
-  await page.getByText(/No reply needed/).waitFor();
-  await page.getByRole("button", { name: "Retry request" }).click();
-  await page.getByText("Waiting for an agent", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Reply", exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: /request a draft|retry request/i }).count(),
+    0,
+  );
+  assert.equal((await json(path, { action: "retry" })).state, "waiting");
+  await page.reload();
+  await page.getByRole("button", { name: "Reply", exact: true }).waitFor();
+  assert.equal(await page.getByText("Waiting for an agent", { exact: true }).count(), 0);
   const { value: retry } = await second("draft_request_claim");
   const proposed = {
     id: retry.id,

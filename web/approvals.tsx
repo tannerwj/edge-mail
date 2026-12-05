@@ -19,10 +19,29 @@ function Review({ row }: { row: z.infer<typeof review> }) {
   const detail = useQuery({
     queryKey: ["approval", row.id],
     enabled: open,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
     queryFn: () => api(path),
   });
+  const message = z
+    .object({ subject: z.string(), body: z.string(), revision: z.number(), editable: z.boolean() })
+    .safeParse(detail.data);
+  const [editing, setEditing] = useState(false);
+  const save = useMutation({
+    mutationFn: (form: FormData) =>
+      api(path + "/edit", {
+        revision: message.data?.revision,
+        subject: form.get("subject"),
+        body: form.get("body"),
+      }),
+    onSuccess: async () => {
+      await detail.refetch();
+      setEditing(false);
+      await client.invalidateQueries({ queryKey: ["approvals"] });
+    },
+  });
   const decide = useMutation({
-    mutationFn: (approve: boolean) => api(path, { approve }),
+    mutationFn: (approve: boolean) => api(path, { approve, revision: message.data?.revision }),
     onSuccess: async (v) => {
       const result = z.object({ secret: z.optional(z.string()) }).parse(v);
       if (result.secret) {
@@ -39,9 +58,32 @@ function Review({ row }: { row: z.infer<typeof review> }) {
       </summary>
       {detail.isLoading && <p>Loading request…</p>}
       {detail.error && <p role="alert">{detail.error.message}</p>}
-      {detail.data !== undefined && (
+      {editing && message.success && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate(new FormData(e.currentTarget));
+          }}
+        >
+          <label>
+            Subject
+            <input name="subject" defaultValue={message.data.subject} required />
+          </label>
+          <label>
+            Message
+            <textarea aria-label="Message" name="body" defaultValue={message.data.body} required />
+          </label>
+          <button disabled={save.isPending}>Save for review</button>
+          <button type="button" onClick={() => setEditing(false)}>
+            Cancel edit
+          </button>
+          {save.error && <p role="alert">{save.error.message}</p>}
+        </form>
+      )}
+      {detail.data !== undefined && !editing && (
         <>
           <ApprovalDetail data={detail.data} />
+          {message.data?.editable && <button onClick={() => setEditing(true)}>Edit message</button>}
           <button disabled={decide.isPending || !!key} onClick={() => decide.mutate(true)}>
             Approve request
           </button>{" "}
@@ -50,7 +92,19 @@ function Review({ row }: { row: z.infer<typeof review> }) {
           </button>
         </>
       )}
-      {decide.error && <p role="alert">{decide.error.message}</p>}
+      {decide.error && (
+        <p role="alert">
+          {decide.error.message}{" "}
+          <button
+            onClick={() => {
+              void detail.refetch();
+              decide.reset();
+            }}
+          >
+            Reload review
+          </button>
+        </p>
+      )}
       {key && (
         <label>
           Signing key for the receiver

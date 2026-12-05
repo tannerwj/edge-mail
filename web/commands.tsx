@@ -1,4 +1,9 @@
 import { Command } from "lucide-react";
+import type { Workspace } from "./api";
+import { folderLinks, workspaceLinks } from "./mail-destinations";
+import { settingMatches } from "./setting-matches";
+import { useNavigate } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const commands = [
@@ -20,13 +25,62 @@ function available(key: Shortcut) {
   if (key === "j" || key === "k") return !!document.querySelector(".message-row .item");
   return !!target(key);
 }
-function run(key: Shortcut, move: (direction: number) => void) {
+function run(key: Shortcut) {
   if (key === "j" || key === "k") {
-    move(key === "j" ? 1 : -1);
-  } else if (key === "/") target(key)?.focus();
-  else target(key)?.click();
+    window.dispatchEvent(new CustomEvent("mail-move-message", { detail: key === "j" ? 1 : -1 }));
+  } else if (key === "/") {
+    const reveal = document.querySelector<HTMLButtonElement>(
+      ".workspace-bar[data-condensed] .restore-search",
+    );
+    if (reveal) {
+      reveal.click();
+      requestAnimationFrame(() => target("/")?.focus());
+    } else target("/")?.focus();
+  } else target(key)?.click();
 }
-export function MailCommands({ move }: { move: (direction: number) => void }) {
+type Option = { id: string; title: string; hint?: string; action: () => void };
+function destinations(
+  space: Workspace,
+  filter: string,
+  navigate: ReturnType<typeof useNavigate>,
+): Option[] {
+  const term = filter.trim().toLowerCase();
+  if (!term) return [];
+  const words = term.split(/\s+/);
+  const entries: Option[] = settingMatches(term, space).map((t) => ({
+    id: t.id,
+    title: t.title,
+    hint: "Settings",
+    action: () =>
+      void navigate({
+        to: "/settings/$section",
+        params: { section: t.section },
+        hash: t.id,
+        hashScrollIntoView: false,
+      }),
+  }));
+  const links = workspaceLinks(space, {}).filter((i) => i.label.toLowerCase().includes(term));
+  for (const box of space.mailboxes) {
+    for (const item of folderLinks(box, {})) {
+      const title = box.display_name + " · " + item.label;
+      const searchable = [title, box.address, ...(box.aliases ?? [])].join(" ").toLowerCase();
+      if (words.every((word) => searchable.includes(word)))
+        links.push({ ...item, label: title, detail: box.address });
+      if (links.length >= 25) break;
+    }
+    if (links.length >= 25) break;
+  }
+  return entries.concat(
+    links.map((item) => ({
+      id: item.id,
+      title: item.label,
+      hint: item.detail,
+      action: () => void navigate(item.href),
+    })),
+  );
+}
+export function MailCommands({ space }: { space: Workspace }) {
+  const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState(0);
@@ -65,15 +119,18 @@ export function MailCommands({ move }: { move: (direction: number) => void }) {
       const command = commands.find(([key]) => key === event.key);
       if (!command || !available(command[0])) return;
       event.preventDefault();
-      run(command[0], move);
+      run(command[0]);
     };
     window.addEventListener("keydown", listen);
     return () => window.removeEventListener("keydown", listen);
-  }, [open, move]);
-  const matches = choices.filter(([, title]) => title.toLowerCase().includes(filter.toLowerCase()));
-  function choose(key: Shortcut) {
+  }, [open]);
+  const matches: Option[] = choices
+    .filter(([, title]) => title.toLowerCase().includes(filter.toLowerCase()))
+    .map(([key, title]) => ({ id: key, title, hint: key, action: () => run(key) }));
+  matches.push(...destinations(space, filter, navigate));
+  function choose(option: Option) {
     dialog.current?.close();
-    run(key, move);
+    option.action();
   }
   return (
     <>
@@ -85,55 +142,58 @@ export function MailCommands({ move }: { move: (direction: number) => void }) {
       >
         <Command size={15} />
       </button>
-      <dialog ref={dialog} aria-label="Mailbox commands" className="command-dialog">
-        <form method="dialog">
-          <h2>Mailbox commands</h2>
-          <button aria-label="Close commands">Close</button>
-        </form>
-        <input
-          aria-label="Find a command"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="mail-command-options"
-          aria-autocomplete="list"
-          aria-activedescendant={matches[active] ? "mail-command-" + active : undefined}
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(e) => {
-            if (matches.length && ["ArrowDown", "ArrowUp"].includes(e.key)) {
-              e.preventDefault();
-              setActive(
-                (index) =>
-                  (index + matches.length + (e.key === "ArrowDown" ? 1 : -1)) % matches.length,
-              );
-            }
-            if (e.key === "Enter" && matches[active]) {
-              e.preventDefault();
-              choose(matches[active][0]);
-            }
-          }}
-        />
-        <div role="listbox" id="mail-command-options" aria-label="Commands">
-          {matches.map(([key, title], i) => (
-            <button
-              type="button"
-              key={key}
-              role="option"
-              id={"mail-command-" + i}
-              aria-selected={active === i}
-              tabIndex={-1}
-              onClick={() => choose(key)}
-            >
-              {title}
-              <kbd>{key}</kbd>
-            </button>
-          ))}
-        </div>
-        {!matches.length && <p>No matching commands.</p>}
-      </dialog>
+      {createPortal(
+        <dialog ref={dialog} aria-label="Mailbox commands" className="command-dialog">
+          <form method="dialog">
+            <h2>Mailbox commands</h2>
+            <button aria-label="Close commands">Close</button>
+          </form>
+          <input
+            aria-label="Find a command"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="mail-command-options"
+            aria-autocomplete="list"
+            aria-activedescendant={matches[active] ? "mail-command-" + active : undefined}
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              if (matches.length && ["ArrowDown", "ArrowUp"].includes(e.key)) {
+                e.preventDefault();
+                setActive(
+                  (index) =>
+                    (index + matches.length + (e.key === "ArrowDown" ? 1 : -1)) % matches.length,
+                );
+              }
+              if (e.key === "Enter" && matches[active]) {
+                e.preventDefault();
+                choose(matches[active]);
+              }
+            }}
+          />
+          <div role="listbox" id="mail-command-options" aria-label="Commands">
+            {matches.map((option, i) => (
+              <button
+                type="button"
+                key={option.id}
+                role="option"
+                id={"mail-command-" + i}
+                aria-selected={active === i}
+                tabIndex={-1}
+                onClick={() => choose(option)}
+              >
+                {option.title}
+                <kbd>{option.hint}</kbd>
+              </button>
+            ))}
+          </div>
+          {!matches.length && <p>No matching commands.</p>}
+        </dialog>,
+        document.body,
+      )}
     </>
   );
 }

@@ -168,6 +168,18 @@ async function accepted(
       item.from_addr,
       subjectKey(m.subject),
     ),
+    ...(m.followUpDays
+      ? [
+          env.DB.prepare(
+            "INSERT INTO thread_state(mailbox_id,thread_id,follow_up_at,if_no_reply,follow_ready,revision) SELECT mailbox_id,thread_id,?,1,0,? FROM thread_members WHERE mailbox_id=? AND message_id=? ON CONFLICT(mailbox_id,thread_id) DO UPDATE SET follow_up_at=excluded.follow_up_at,if_no_reply=1,follow_ready=0,revision=excluded.revision",
+          ).bind(
+            Date.now() + m.followUpDays * 86400000,
+            crypto.randomUUID(),
+            item.mailbox_id,
+            item.id,
+          ),
+        ]
+      : []),
     env.DB.prepare("INSERT INTO reply_headers VALUES (?,?,?)").bind(
       item.id,
       item.reply_addr,

@@ -54,12 +54,6 @@ export function RuleActionFields({
 }) {
   return (
     <>
-      {action === "request_draft" && (
-        <p>
-          Matching mail gets an Agent reply requested label. Your connected agent can watch for that
-          label and save a private draft.
-        </p>
-      )}
       {canNotify && ["notify", "webhook", "agent_notify"].includes(action) && (
         <RuleRecipient path={path} action={action} />
       )}

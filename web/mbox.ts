@@ -3,7 +3,7 @@ const decoder = new TextDecoder();
 const fromLine =
   /^From (\S+) +((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} +\d\d:\d\d(?::\d\d)?(?: +[A-Z+-][A-Z0-9:+-]*)? +\d{4}(?: +[+-]\d{4})?)(?: remote from \S+)?\r?$/i;
 type Delimiter = { start: number; end: number; from: string; date: string };
-async function* delimiters(file: Blob, chunk: number) {
+export async function* delimiters(file: Blob, chunk: number) {
   let start = 0,
     length = 0;
   const head = new Uint8Array(512);
@@ -28,7 +28,7 @@ async function* delimiters(file: Blob, chunk: number) {
 }
 export async function quoteFrom(file: Blob, escape: boolean) {
   const bytes = new Uint8Array(await file.arrayBuffer()),
-    parts: BlobPart[] = [];
+    parts: (Blob | string)[] = [];
   let mark = 0;
   for (let i = 0; i < bytes.length; i++) {
     if (i && bytes[i - 1] !== 10) continue;
@@ -49,7 +49,7 @@ export async function quoteFrom(file: Blob, escape: boolean) {
   }
   return new Blob([...parts, file.slice(mark)]);
 }
-async function entry(file: Blob, head: Delimiter, end: number) {
+export async function entry(file: Blob, head: Delimiter, end: number) {
   if (end - head.end > limit + 2) throw Error("An archived message exceeds 25 MiB");
   const tail = new Uint8Array(await file.slice(Math.max(head.end, end - 4), end).arrayBuffer());
   if (tail.at(-1) === 10) {

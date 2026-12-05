@@ -1,16 +1,18 @@
 import { AttachmentLibrary } from "./attachment-library";
 import { MailboxContext } from "./mailbox-context";
-import { FeedbackButton } from "./feedback-button";
+import { lastMailLink } from "./last-mail-view";
+import { InboxViews } from "./inbox-views";
+import { WorkspaceBar } from "./workspace-bar";
+import { Attention } from "./attention";
 import { feedbackContext } from "./feedback-context";
 import { WorkspaceDialog } from "./workspace-dialog";
-import { MailboxAddresses } from "./mailbox-addresses";
+import { AddressSidebar } from "./address-sidebar";
 import { CombinedWork } from "./combined-work";
 import { Sidebar } from "./sidebar";
 import { Inbox } from "./inbox";
 import { Approvals } from "./approvals";
 import { TriageNotice } from "./triage-notice";
 import { Status } from "./mail-display";
-import { ChangeNotices } from "./notifications";
 import { Consent } from "./consent";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -41,7 +43,6 @@ import { Outbox } from "./outbox";
 import { Drafts } from "./drafts";
 import { ComposeDesk } from "./compose-desk";
 import { useComposeSession } from "./compose-session";
-import { X } from "lucide-react";
 import {
   useMailLocation,
   attachmentRoute,
@@ -82,6 +83,11 @@ function addressReturn(view: MailView, box: string) {
     ? { to: "/settings/$section", params: { section: view.section ?? "mailboxes" } }
     : destination({ ...view, box: view.box ?? box });
 }
+function resumeEntry(entry: boolean, view: MailView, email: string, space: Workspace) {
+  if (entry && !Object.values(view).some(Boolean) && window.location.pathname !== "/setup")
+    return lastMailLink(email, space);
+  return undefined;
+}
 function Desk({ session }: { session: Session }) {
   const { entry, location, legacySearch } = useMailLocation();
   const q = useQuery({
@@ -108,6 +114,8 @@ function Desk({ session }: { session: Session }) {
   }, [space?.name]);
   if (!space) return <Status error={q.error} />;
   if (entry && location.view === "settings") return <Navigate to="/settings" replace />;
+  const last = resumeEntry(entry, location, session.email, space);
+  if (last) return <Navigate {...last} replace />;
   const selectedBox = location.box || box?.id;
   if ((entry || legacySearch) && selectedBox)
     return <Navigate {...destination({ ...location, box: selectedBox })} replace />;
@@ -126,6 +134,7 @@ function Desk({ session }: { session: Session }) {
         space={space}
         box={box}
         location={background}
+        feedback={openFeedback}
         composing={!!compose.desk.active}
         panel={
           addressBox && (
@@ -145,9 +154,7 @@ function Desk({ session }: { session: Session }) {
           )
         }
       />
-      <div className="workspace-feedback">
-        <FeedbackButton open={openFeedback} />
-      </div>
+
       {(diagnostics || legacyFeedback) && (
         <WorkspaceDialog
           title="Feedback"
@@ -174,35 +181,6 @@ function Desk({ session }: { session: Session }) {
         route={route}
       />
     </>
-  );
-}
-function focusAddressClose(node: HTMLButtonElement | null) {
-  node?.focus({ preventScroll: true });
-}
-function AddressSidebar({ box, close }: { box: Box; close: () => void }) {
-  return (
-    <aside
-      className="address-sidebar"
-      aria-label="Addresses"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") close();
-      }}
-    >
-      <header>
-        <h2>Addresses</h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Close addresses"
-          title="Close addresses"
-          onClick={close}
-          ref={focusAddressClose}
-        >
-          <X size={18} />
-        </button>
-      </header>
-      <MailboxAddresses key={box.id} box={box} />
-    </aside>
   );
 }
 function EmptyWorkspace({ space, unavailable }: { space: Workspace; unavailable: boolean }) {
@@ -236,6 +214,7 @@ function MailWorkspace({
   box,
   location,
   composing,
+  feedback,
   panel,
 }: {
   session: Session;
@@ -243,6 +222,7 @@ function MailWorkspace({
   box?: Box;
   location: MailView;
   composing: boolean;
+  feedback: () => void;
   panel?: React.ReactNode;
 }) {
   const sidebarBox =
@@ -258,12 +238,22 @@ function MailWorkspace({
         view={location}
       />
       <main>
-        <ChangeNotices />
+        <WorkspaceBar
+          key={JSON.stringify(location)}
+          email={session.email}
+          feedback={feedback}
+          view={location}
+          box={box ?? space.mailboxes[0]}
+          space={space}
+        />
         <WorkspaceNavigation box={box} space={space} view={location} />
+        <InboxViews email={session.email} view={location} space={space} />
         {location.view === "domain-setup" ? (
           <React.Suspense fallback={<p role="status">Opening domain setup…</p>}>
             <Settings space={space} section="mailboxes" domain={location.domain} />
           </React.Suspense>
+        ) : location.view === "attention" ? (
+          <Attention space={space} />
         ) : location.view === "attachments" ? (
           <AttachmentLibrary />
         ) : location.view === "approvals" ? (
@@ -354,6 +344,7 @@ const routes = [
   "/inboxes",
   attachmentRoute,
   "/approvals",
+  "/attention",
   "/domains/$domain/inbox",
   "/domains/$domain/setup",
   "/mailboxes/$box/drafts",

@@ -161,6 +161,12 @@ function browseGroups(space: Workspace, view: MailView): Group[] {
   ];
 }
 
+function pinInboxView(current: SidebarPreferences, id: string, show: boolean) {
+  return {
+    ...current,
+    inboxViews: [...(current.inboxViews ?? []).filter((v) => v !== id), ...(show ? [id] : [])],
+  };
+}
 function pinShortcut(current: SidebarPreferences, id: string, include: boolean) {
   return {
     ...current,
@@ -311,6 +317,8 @@ export function SidebarLinks({
                 query={view.view ? undefined : view.q}
                 bookmarks={shortcuts.current}
                 pinned={prefs.pinned}
+                inboxViews={prefs.inboxViews ?? []}
+                showInInbox={(id, show) => update((current) => pinInboxView(current, id, show))}
                 hidden={prefs.hidden}
                 onPin={(id, include) => update((current) => pinShortcut(current, id, include))}
               />
