@@ -46,6 +46,7 @@ export function ingestAccess(p: Principal, mailbox: string) {
 export const visible = `(u.role IN ('owner','admin') OR EXISTS (
   SELECT 1 FROM mailbox_members mm WHERE mm.mailbox_id=b.id AND mm.user_id=u.id))`;
 export const mailboxAccess = `FROM mailboxes b JOIN users u ON u.id=? AND u.disabled_at IS NULL WHERE ${visible} AND NOT EXISTS(SELECT 1 FROM person_boxes erased WHERE erased.box=b.id)`;
+export const readableMailbox = `SELECT b.id ${mailboxAccess} AND b.id=?`;
 export async function canManageDomain(env: Bindings, p: Principal, domain: string) {
   if (human(p).role !== "member") return;
   if (

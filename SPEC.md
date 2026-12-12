@@ -262,6 +262,13 @@ is unread if any visible message is unread, and appears in Inbox while any
 message belongs there. An explicit thread action applies to all current
 messages in the thread. Mute, snooze and follow-up apply to the conversation.
 A rule that snoozes a single message records that message's own wake time.
+
+Inbox and search pages return up to 50 rows in descending receipt time and
+message ID order. Grouped results choose the newest matching message per
+mailbox and thread before applying the cursor. Counts, unread state and stars
+reflect only matching messages. The reader opens the newest 100 messages in
+the conversation and can locate the latest unread reply beyond that page.
+
 Drafts, the outbound envelope (including Bcc) and remote-image and push
 preferences belong to the individual user.
 
