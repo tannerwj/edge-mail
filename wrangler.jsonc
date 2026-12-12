@@ -8,6 +8,7 @@
   "preview_urls": false,
   "upload_source_maps": true,
   "minify": true,
+  "keep_names": false,
   "observability": {
     "enabled": true,
     "logs": { "invocation_logs": false },
