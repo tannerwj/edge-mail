@@ -3,7 +3,12 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  inbox:
+  verify:
+    name: ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [inbox, journeys]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -15,7 +20,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm deploy:check
-      - run: pnpm test:e2e
-      - run: pnpm staging:check
-      - run: pnpm size
+      - if: matrix.suite == 'inbox'
+        run: pnpm build
+      - if: matrix.suite == 'journeys'
+        run: |
+          pnpm test:unit
+          pnpm deploy:check
+          pnpm staging:check
+          pnpm size
+      - run: pnpm test:${{ matrix.suite }}

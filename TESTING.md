@@ -4,6 +4,13 @@ Use Node 24 and the pnpm version in package.json. Install dependencies from the 
 
 The browser journeys cover a mailbox owner importing zones, an editor composing a reply, a reader opening shared mail, a domain administrator managing scoped addresses, an invited person losing access, and a connected agent requesting consent. Recovery checks cover deletion, restore and replay. Desktop and phone views are both exercised.
 
+### Running part of the suite
+
+The Verify workflow runs the main inbox journey and the remaining journeys on
+separate runners. Use `pnpm test:unit` for the standalone checks. After
+`pnpm build`, run `pnpm test:inbox` or `pnpm test:journeys` to repeat either
+group. `pnpm test:e2e` runs all three groups locally.
+
 ### Mailbox persona checks
 
 | Role                   | Browser task                                                                                        | Expected outcome                                                                                                                                   |
