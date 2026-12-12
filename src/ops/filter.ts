@@ -1,11 +1,11 @@
+import { Problem } from "../env";
+import { parseSearch, type SearchTerm } from "../search";
 import { visibleInbox, snoozedMail, followUpMail } from "./thread-views";
 const views: Record<string, string> = {
   inbox: "(m.folder='inbox' AND " + visibleInbox + ")",
   snoozed: "(" + snoozedMail + ")",
   "follow-ups": followUpMail,
 };
-import { Problem } from "../env";
-import { parseSearch, type SearchTerm } from "../search";
 const condition: Record<string, string> = {
   with: "instr(char(10)||lower(coalesce(m.sender,'')||char(10)||coalesce(md.recipients,'')||char(10)||coalesce(md.cc,''))||char(10),char(10)||lower(?)||char(10))>0",
   from: "instr(lower(m.sender),lower(?))>0",
@@ -71,5 +71,6 @@ export function filterMessages(search: URLSearchParams) {
   if (status[folder]) clauses.push(status[folder]);
   for (const term of terms)
     clauses.push((term.negative ? "NOT " : "") + "(" + predicate(term, params) + ")");
-  return { sql: clauses.join(" AND ") || "1", params };
+  const hasTextMatch = terms.some((t) => t.key === "text" && !t.negative);
+  return { sql: clauses.join(" AND ") || "1", params, hasTextMatch };
 }

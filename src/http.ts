@@ -67,7 +67,8 @@ import { outbox } from "./ops/outbox";
 import { workspaceTriage } from "./ops/workspace-triage";
 import { drafts } from "./ops/drafts";
 import { triage } from "./ops/triage";
-import { inbox, readMessage } from "./ops/inbox";
+import { readMessage } from "./ops/read-message";
+import { inbox } from "./ops/inbox";
 
 const headers = {
   "Content-Security-Policy":

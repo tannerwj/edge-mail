@@ -23,6 +23,12 @@ Run `pnpm build && node tests/usability-personas.mjs` for ten browser workflows 
 
 To explore a populated workspace by hand, run `pnpm build && node scripts/demo-workspace.mjs`. It starts a local instance with four mailboxes across two domains and sample mail in every folder, prints the URL and stops on Ctrl-C.
 
+### Inbox and conversation paging
+
+After `pnpm build`, run `node tests/inbox-pages.mjs` to check cursor ties, grouped
+search, individually snoozed replies and mailbox isolation. The fixture includes
+a conversation whose only unread reply falls beyond the first 100 messages.
+
 ### Scheduled-send retries
 
 [docs/verification/schedule-retries](docs/verification/schedule-retries/README.md) holds a model-checked proof that a retried reschedule cannot move a send after a later edit, and the matching HTTP regression `node tests/schedule-retries.mjs`.
